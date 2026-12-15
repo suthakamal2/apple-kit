@@ -1,63 +1,61 @@
-# apple.toml — apple-kit project descriptor, schema 1.
-#
-# Place this file at the root of your app repository (or point APPLE_KIT_PROJECT at it).
-# Every value below is fake; replace it with your own.
-#
-# Schema version. Required, must be 1.
+# Copy to apple.toml at the root of your app repository. Replace the example
+# identifiers and paths. See docs/APPLE-TOML.md for discovery and all defaults.
 schema = 1
 
-# Your Apple Developer team ID: exactly 10 characters, A-Z and 0-9.
 [team]
-id = "ABCDE12345"
+id = "ABCDE12345"               # required, ten uppercase letters or digits
 
-# Optional: per-command defaults.
-[defaults]
-device = "Demo Device"          # default physical device name
-simulator = "Demo Simulator"    # default simulator name
-configuration = "Debug"         # default build configuration
-timeout_s = 900                 # default command timeout in seconds (> 0)
-
-# Optional: resource governor limits for this host.
-[hostguard]
-max_builds = 2                  # concurrent builds (>= 1)
-max_sims = 4                    # concurrent simulators (>= 0)
-qos = "utility"                 # "utility" | "user-initiated" | "background"
-disk_min_gb = 20                # refuse to build below this free disk (>= 0)
-
-# Optional: remote build/deploy host over SSH. Placeholders only.
-[remote]
-host = "build-host.example.com"
-user = "builder"
-path = "/srv/apple-kit"
-port = 22                       # 1..65535
-identity = "/path/to/demo-identity-file"
-
-# One table per app, keyed by slug (^[a-z][a-z0-9-]*$).
+# One table per app. Use --app demo to select this entry.
 [apps.demo]
-bundle = "com.example.demo"     # reverse-DNS bundle identifier (required)
-dir = "apps/demo"               # relative path inside the repo (required, no leading '/' or '..')
-project = "Demo.xcodeproj"      # required
-scheme = "Demo"                 # required
-process = "Demo"                # optional, default = scheme
-product = "Demo"                # optional, default = scheme
-signing = "asc-auto"            # "asc-auto" | "manual" (default "asc-auto")
-platforms = ["iOS", "watchOS"]  # subset of iOS, watchOS, macOS, tvOS, visionOS (default ["iOS"])
-watch = ["Sources", "Tests"]    # optional paths watched for rebuilds
-build = "xcodegen"              # "xcodegen" | "queue" | "xcodebuild" (default "xcodebuild")
-ota_target = "demo"             # optional OTA target name
-# model = "Resources/Model.mlmodelc"   # optional path to a gitignored model
+bundle = "com.example.demo"
+dir = "apps/demo"               # relative to the directory containing apple.toml
+project = "Demo.xcodeproj"      # relative to dir
+scheme = "Demo"
 
-# Optional: the embedded watchOS companion app.
+# Optional app settings. The process and product default to the scheme.
+process = "Demo"
+product = "Demo"                # omit the .app suffix
+signing = "asc-auto"            # device builds only, or "manual" for pinned settings
+platforms = ["iOS", "watchOS"]
+# model = "apps/demo/Resources/Model.mlmodelc"  # must already exist if specified
+
+# Reserved settings. These do not start a watcher, select a builder or enable OTA.
+watch = ["Sources", "Tests"]
+build = "xcodegen"
+ota_target = "demo"
+
+# Remove this table if the app has no watchOS companion.
 [apps.demo.watch_app]
 scheme = "DemoWatch"
 product = "Demo Watch App"
 bundle = "com.example.demo.watchkitapp"
 
-# Optional: signing audit expectations.
+# Required by apple signing verify. Keep just the header to use the defaults.
+# Replace the sample entitlement rules with the keys your build should carry.
 [apps.demo.signing_audit]
-expected_team = "ABCDE12345"    # default = team.id
+expected_team = "ABCDE12345"    # defaults to team.id
 require_entitlements = ["com.apple.developer.healthkit"]
 forbid_entitlements = ["com.apple.developer.associated-domains"]
-profile_max_age_days = 365      # > 0, default 365
+profile_max_age_days = 365      # positive integer, older profiles trigger a warning
 
-# An app with no [apps.<slug>] table is fine: the table may even be absent entirely.
+# The three optional tables below are validated only. Commands ignore them.
+[defaults]
+device = "Demo Device"
+simulator = "Demo Simulator"
+configuration = "Debug"
+timeout_s = 900
+
+# Set KIT_APPLE_MIN_FREE_GIB for the governor's actual disk floor.
+[hostguard]
+max_builds = 2
+max_sims = 4
+qos = "utility"
+disk_min_gb = 20
+
+# Configure SSH forwarding with --mac-host and --mac-repo or the environment.
+[remote]
+host = "build-host.example.com"
+user = "builder"
+path = "/srv/apple-kit"
+port = 22
+identity = "/path/to/demo-identity-file"

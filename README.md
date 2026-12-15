@@ -1,166 +1,141 @@
 # apple-kit
 
-A stdlib-only Python (>= 3.11) CLI that **builds, signs, deploys and tests Apple apps**.
-It is Linux-testable and macOS-executing: the whole suite runs on a plain Linux box,
-while the verbs that drive Xcode, simulators, physical devices and Keychain run on a Mac.
+Build and test Apple apps from a terminal or a coding agent. Start with a Swift
+package on Linux or macOS. Add a SwiftUI app on a Mac, run it on a simulator,
+then check what changed on screen.
 
-Every verb's work is reported through an evidence **receipt** (per-stage statuses, timings,
-artefacts) and exit `0` (ok), `1` (failed) or `2` (blocked/usage). With `--json` the receipt
-arrives as machine-readable JSON on stdout, which makes the CLI safe to drive from scripts
-and agents. (Command-line errors and `--help` print to stderr/stdout without a receipt; a
-verb that fails as a raw traceback is a bug.)
+The `apple` CLI reports each command’s exit code and named steps in a JSON report called a
+**receipt**. An agent can tell you whether a build failed, a simulator was
+unavailable, or the app launched and then crashed. You can run the same commands
+yourself, without a model account.
 
-## Install
+**Start here** · [Try the CLI](#try-the-cli) · [Run the Tick iPhone app](examples/tick/) ·
+[Connect an existing app](docs/APPLE-TOML.md) · [Give an agent the skill](skills/apple-dev/SKILL.md)
 
-There is no PyPI package; install from a git checkout:
+## Try the CLI
 
-```sh
-pipx install .
-# or
-uv tool install .
-```
-
-Both provide an `apple` command. Without installing, run it from a checkout:
+You need Git, Python 3.11 or newer and a POSIX shell. The CLI uses only the Python
+standard library at runtime. Clone this repository using the URL in GitHub’s **Code** menu.
+Run the following in one shell from the parent of the checkout.
 
 ```sh
-PYTHONPATH=src python3 -m apple_kit --help
+cd apple-kit
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+apple --version
 ```
 
-`apple --version` prints the version (currently 0.1.0).
+For a persistent installation, run `uv tool install .` or `pipx install .` from
+the checkout. The examples use the checkout for sample files too.
 
-## Quick start
+### Create a package and check it
 
-1. Copy [`apple.toml.example`](apple.toml.example) to `apple.toml` at the root of your app
-   repository and replace the fake values (every value in the example is already fake).
-   apple-kit looks for the file in the current directory and upward; set the
-   `APPLE_KIT_PROJECT` environment variable to point at a specific file instead.
-
-```toml
-schema = 1
-
-[team]
-id = "ABCDE12345"
-
-[apps.demo]
-bundle = "com.example.demo"
-dir = "apps/demo"
-project = "Demo.xcodeproj"
-scheme = "Demo"
-```
-
-The full field-by-field reference is [docs/APPLE-TOML.md](docs/APPLE-TOML.md).
-
-A few real commands to get the feel of it:
+No Mac, Swift installation, Docker or signing credentials needed for this step.
+**On Linux, apple-kit forwards work to a Mac by default.** The export below
+keeps these commands local.
 
 ```sh
-apple init core demo-app                        # scaffold a portable Core SwiftPM package
-apple init demo-app                             # shorthand for `init core demo-app`
-apple signing devices sync --apply              # register Mac-connected devices with ASC (dry run without --apply)
-apple init list-templates                       # what template sets are bundled
-apple host status                               # host load, guard, build jobs
-apple toolchain doctor                          # which Xcodes/runtimes are installed
-apple sim boot --sim "Demo iPhone"              # boot a simulator
-apple device list                               # physically attached devices
-apple mac build --app demo --no-launch
-apple signing profiles list --bundle-id com.example.demo
-apple signing verify apps/demo/build/Demo.app  # audit profile + entitlements of a build
-apple swift all apps/demo/Core --json           # check + build + test a package
+export KIT_APPLE_REMOTE=0
+work=$(mktemp -d)
+cd "$work"
+apple init core hello-wrist --platforms ios,watchos
+apple swift discover
+apple swift check apps/hello-wrist/Core --json
 ```
 
-`apple init <name> ...` (a name that is not a template verb) is shorthand for
-`apple init core <name> ...`. `apple <group> --help` prints that group's own
-verbs (spec `docs/CONTRACT.md`).
+Look for `apps/hello-wrist/Core` in discovery and `"ok": true` with a passed
+`check` stage in the receipt. Open the generated files to see the split.
 
-Most verbs need macOS (see the support matrix below); the `init` scaffolding and the
-`swift` analysis verbs are pure Python and run anywhere. On a non-macOS host the CLI
-re-runs verbs over ssh on a Mac by default — see
-[Running from a non-macOS host](#running-from-a-non-macos-host).
-
-## Command groups
-
-As shown by `apple --help`:
-
-| group | purpose |
+| File under `apps/hello-wrist/` | What to change |
 |---|---|
-| `init` | scaffold a new app project (xcodegen, signing, CI) |
-| `signing` | inspect and repair signing: profiles, entitlements, teams |
-| `swift` | gate Swift source: style, fundaments, warnings as errors |
-| `exec` | run commands under the machine-execution governor |
-| `toolchain` | select and verify Xcode/Swift toolchains |
-| `sim` | manage simulators: boot, reset, install, launch, test |
-| `device` | manage physical devices: install, deploy, log |
-| `mac` | build, sign and deploy an iOS app natively on Apple silicon; accessibility-tree UI driving |
-| `scenario` | drive scripted test scenarios on simulators and devices |
-| `agent` | agent-friendly verbs: machine-readable state and control |
-| `host` | inspect and tune host resource governance |
+| `Core/Sources/HelloWristCore/HelloWristCore.swift` | Replace the example heartbeat with your app logic. Describe external inputs as Swift protocols. |
+| `Core/Tests/HelloWristCoreTests/HelloWristCoreTests.swift` | Supply fake inputs and assert the result without a device. |
+| `apple.toml` | Connect an Xcode project when you add a UI. The team and bundle values are placeholders. |
 
-Per-verb flags: run `apple <group> <verb> --help`. All eleven groups ship their modules
-in this build; the `init`, `swift`, `scenario` and `agent` groups are documented in
-[`skills/apple-dev/references/commands.md`](skills/apple-dev/references/commands.md) and the
-Swift gate specifically in [`docs/SWIFT-GATE.md`](docs/SWIFT-GATE.md).
+`init` creates a library, its tests and starter files. It leaves the SwiftUI
+app target, signing and CI to you. `--platforms` sets package deployment targets.
+Use a name starting with a letter. Repeating the command refuses to overwrite
+the Core directory or app README. `--force` rewrites template files, including
+source and tests, and keeps the existing `apple.toml`.
 
-## Receipts and exit codes
+### Run the tests
 
-Every verb returns a receipt with one or more named stages, each marked `passed`,
-`failed`, `blocked` or `skipped`:
+With Swift 6 on PATH, run the full check, build and unit tests. Without native
+Swift the command tries Docker, which may pull the `swift:6.0` image.
 
-| exit | meaning |
+```sh
+apple swift all apps/hello-wrist/Core --json
+```
+
+Read `context.stdout` for package paths and diagnostics. For a quick experiment,
+change the test's expected time from `42` to `43` and rerun. The test should
+fail with exit 1. Restore the expectation and rerun to get a passing receipt.
+[How package selection, checks and toolchains work](docs/SWIFT-GATE.md)
+
+### Put a button on screen
+
+[Tick](examples/tick/) is a complete example for an iPhone simulator. It connects
+the generated library to a real clock, adds a SwiftUI button and checks that a tap
+changes **Ready** to **Tick recorded**. It uses a separate working directory.
+No physical device, App Store Connect key or model is required.
+
+## Driving apple-kit from an agent
+
+Point your agent at [skills/apple-dev/SKILL.md](skills/apple-dev/SKILL.md).
+If it supports local skills, copy the whole `skills/apple-dev/` directory into
+its skills folder so the linked references travel with it. Install the CLI
+separately. Give it a narrow task with an observable result, like this one.
+
+> In the generated hello-wrist package, add a test for a second tick at a later
+> time. Keep the clock fake. Run the local Swift gate for just this package.
+> Report the tested path, failing stage if any, and receipt path. Stop before
+> simulator, account or device changes.
+
+Pass `--json` before any `--` separator. Capture stdout and stderr separately.
+Check the process exit code **and** the receipt. Earlier stages can have changed
+state even when a later stage fails.
+
+| Exit | What to do |
 |---|---|
-| `0` | all stages passed (or were skipped); the request completed |
-| `1` | at least one stage genuinely **failed** — the work did not happen |
-| `2` | a stage was **blocked** by the environment (locked phone, no GUI session, missing Xcode, full disk) — or the command line itself was invalid |
+| `0` | Confirm the intended target and required stages passed. Help and version commands return text. |
+| `1` | Inspect the failed stage and logs before editing or retrying. |
+| `2` | Read the blocked stage. With no receipt, inspect stderr for usage or SSH errors. |
 
-Pass `--json` (anywhere on the line) to get the full receipt as JSON on stdout.
-Receipts, screenshots and logs land under `~/Library/Logs/apple-kit`.
-Details: [docs/CONTRACT.md](docs/CONTRACT.md) and [docs/EXIT-CODES.md](docs/EXIT-CODES.md).
+[Receipt format and parser example](docs/CONTRACT.md) · [Troubleshooting](skills/apple-dev/references/troubleshooting.md)
 
-## Running from a non-macOS host
+The optional `apple agent run` command is different from using a coding agent
+to call the CLI. It sends simulator observations to a model harness and acts
+on its replies. Use synthetic data and specify `--success` to require a UI
+check. Without it a model's completion claim can pass unverified. Prefer
+`apple scenario run` for a repeatable test with explicit assertions.
 
-On Linux (or in any non-macOS environment), apple-kit re-runs each command over `ssh` on a
-Mac: same argv, byte-for-byte, in the checkout named by `KIT_APPLE_REPO`/`--mac-repo`. `--help`
-and `--version` are answered locally; `KIT_APPLE_REMOTE=0` disables verb forwarding
-(`--mac-info` and `--mac-host` still force a forward) so
-the portable verbs (`init`, the `swift` analysis verbs) run in place. Forwarder-only flags:
-`--mac-host`, `--mac-repo`, `--pull DIR` (scp allow-listed receipt artefacts back), and
-`--mac-info`. A missing `ssh` binary is one stderr line and exit 2. The full contract —
-including the `toolchain typecheck` upload path — is in
-[`docs/REMOTE.md`](docs/REMOTE.md).
+## Choose the next tool
 
-## Linux vs macOS
-
-| group | on Linux | on macOS |
+| Goal | Commands | Requirements and limits |
 |---|---|---|
-| `signing` | ASC API verbs work over HTTPS with credentials from the environment; the Keychain store and local `codesign` checks are macOS-only | full |
-| `exec` | no (Aqua GUI domain) | yes |
-| `toolchain` | no (needs Xcode) | yes |
-| `sim` | no (simctl/AXe) | yes |
-| `device` | no (CoreDevice) | yes |
-| `mac` | no (codesign, Aqua GUI session) | yes |
-| `host` | `status` (inspect) works on Linux; installing/removing the guard is a LaunchAgent job and needs macOS | full |
-| `init` | yes — pure file generation from bundled templates (runs locally, not forwarded, when `KIT_APPLE_REMOTE=0`) | yes |
-| `swift` | `discover`, `complexity`, `guard`, `boundaries` are static (no toolchain); `check`/`build`/`test`/`all` need a native `swift` or Docker (`swift:6.0` by default) | yes (native `swift`) |
-| `scenario` | no — drives `simctl` and the Aqua session; on Linux it is forwarded to a Mac by default | yes |
-| `agent` | no — needs the simulator and a subscription harness; on Linux it is forwarded to a Mac by default | yes |
+| Start a project or check Swift | `init`, `swift` | Linux or macOS. Static analysis runs in Python. |
+| Inspect the Mac | `host status`, `exec --status`, `toolchain doctor` | Apple tools need Xcode. GUI work needs a logged-in session. |
+| Build and drive an iOS simulator | `sim`, `scenario`, `agent` | Mac and simulator runtime. UI interactions use AXe. XcodeGen runs when the app directory contains `project.yml`. |
+| Audit or provision an app | `signing` | Local profile audit and account writes are separate operations. [Signing guide](docs/APPLE-TOML.md#signing-modes) |
+| Install on hardware | `device`, `mac` | Paired device or compatible Apple silicon Mac, app target and signing setup. Automatic signing can change your developer account. |
 
-The Python test suite and the pure-Python receipt/project/lock layers run fully on Linux;
-the Swift package at `swift/DebugBridgeCore` builds and tests with `swift build && swift test`
-on `swift:6.0` (the same toolchain the `swift` gate picks in a container). The `init` scaffolding and the
-`swift` analysis verbs (`discover`, `complexity`, `guard`, `boundaries`) are pure Python and
-portably runnable. macOS-marked tests run only on a Mac.
+Run `apple --help`, `apple sim --help` or `apple sim build-run --help` for
+successively narrower help. [Command examples](skills/apple-dev/references/commands.md)
+cover each group.
 
-## Documentation
+## Before using a shared Mac
 
-- [`docs/CONTRACT.md`](docs/CONTRACT.md) — the receipt contract: JSON shape, stage statuses, `--json`,
-  artefacts, evidence directory, and exactly what each exit code means
-- [`docs/REMOTE.md`](docs/REMOTE.md) — running from a non-macOS host: ssh forwarding, env
-  overrides, `--pull`, exit codes when the Mac is unreachable
-- [`docs/SWIFT-GATE.md`](docs/SWIFT-GATE.md) — the `swift` gate: package discovery, the
-  native/docker toolchain choice, and what blocked (exit 2) means there
-- [`docs/APPLE-TOML.md`](docs/APPLE-TOML.md) — the `apple.toml` schema 1 reference, including
-  credential fallbacks (Keychain and environment variables)
-- [`docs/EXIT-CODES.md`](docs/EXIT-CODES.md) — a one-table summary of exit codes
-- [`skills/apple-dev/`](skills/apple-dev/) — a skill bundle for AI coding agents driving this CLI
+[SSH forwarding](docs/REMOTE.md) runs in the Mac's working tree. It does **not**
+sync your local edits. Verify the checkout before trusting a build.
+`--mac-host` and `--mac-info` explicitly request SSH even with `KIT_APPLE_REMOTE=0`.
 
-## Licence
+Treat projects, scenarios and commands as trusted code. Booting a simulator can
+shut down other idle simulators. Receipts, logs and screenshots can contain
+private information. Read the [security model](SECURITY.md) before enabling
+automatic actions or sharing evidence.
 
-MIT — see [`LICENSE`](LICENSE).
+## Contributing
+
+[Changes](CHANGELOG.md) · [Development and tests](CONTRIBUTING.md) · [DebugBridgeCore](swift/DebugBridgeCore/) ·
+[MIT licence](LICENSE)

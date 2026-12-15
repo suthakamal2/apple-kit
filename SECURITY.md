@@ -63,16 +63,51 @@ names away from option injection, binds any caller-supplied pid to the named pro
 post input when screen-lock state cannot be read, re-checks window ownership immediately before a
 click, and caps typed text (4096 characters) and tree size (5000 nodes).
 
-## Network and telemetry
+## Simulator and account changes
 
-There is no telemetry and no analytics. Network calls go to App Store Connect (signing and
-provisioning) and to hosts you configure (for example the Mac you forward to, or a build farm you
-set up yourself). Credentials stay on your machine: the Keychain, the environment, or the key
-file described above.
+Select a simulator by UDID on shared machines. An unresolved simulator role
+blocks the command. Explicit `toolchain setup` can create, rename and pair
+simulators. Duplicate role names block setup. Booting a simulator can shut
+down others when the configured limit is reached. A simulator without an
+apple-kit lock may still be in use by a person or another tool.
+
+Review every change to signing and provisioning. `signing devices sync` is a
+preview unless you request `--apply`. Automatic signing during a build can also
+update provisioning or register devices. The signing pipeline creates and installs
+profiles on every run and adds capabilities only with explicit `--caps`.
+A failed command may already have
+completed some writes.
+
+## Data leaving the host
+
+- The CLI has no built-in analytics. SSH sends arguments to the chosen Mac.
+  Remote typechecking can upload local source and untracked files.
+  [Check your remote settings](docs/REMOTE.md) before handling private projects.
+- SwiftPM, Docker and Xcode can download dependencies, images and tooling.
+  Builds may execute scripts supplied by the project. App Store Connect
+  operations use the signing account on the execution host.
+- `apple agent run` gives the selected model harness the goal, simulator UI
+  text, screenshot and prior actions. The harness can contact its provider.
+  The default `auto` mode can try Codex and then Claude. Choose one approved
+  harness explicitly, use a disposable simulator with synthetic data and
+  avoid screens containing account information or secrets.
+- The harness is a separate process with its own configuration and permissions.
+  Filtering selected API key variables does not isolate it from the local
+  account. For deterministic UI checks without a model, use `scenario run`
+  with a reviewed scenario.
+
+## Evidence and bug reports
+
+New per-run directories under `~/Library/Logs/apple-kit/` are private to the
+user. These directories can hold command output, paths, identifiers, typed
+text, screenshots, UI trees, model prompts and replies. Files copied with
+`--pull` and custom log destinations have their own access controls.
+Inspect and redact evidence before sharing it. Prefer a minimal synthetic
+project to a raw receipt from a real app.
 
 ## Reporting a vulnerability
 
-Please open a private GitHub security advisory on the repository rather than a public issue.
-Include the affected verb or module, the version, reproduction steps, and what you expected to
-happen. If the advisory form is unavailable, contact the maintainers through the repository's
-listed contact channel and ask for a private route before sharing details.
+Please use a private GitHub security advisory on the repository. Include the
+affected command, version, reproduction steps and expected behaviour. If the
+form is unavailable, open a public issue asking for a private contact route.
+Omit sensitive details from the issue.

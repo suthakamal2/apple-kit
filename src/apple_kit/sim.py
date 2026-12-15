@@ -7,7 +7,6 @@ Live acceptance uses the CLI. Unit tests mock Aqua and remain runnable on Linux.
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import math
 import os
@@ -47,8 +46,7 @@ def _run(cmd, *, developer_dir=None, timeout=120, **kwargs):
 
 
 def _evidence(r):
-    # W0's evidence directory has second resolution. Use a unique child so two
-    # simultaneous simulator receipts cannot overwrite each other's artefacts.
+    # Keep the simulator artefact layout stable for existing consumers.
     identifier = r.context.setdefault("evidence_id", uuid.uuid4().hex[:12])
     path = r.evidence_dir() / identifier
     path.mkdir(parents=True, exist_ok=True)
@@ -72,15 +70,6 @@ def resolve(target: str = "iphone", *, developer_dir=None) -> str:
     """Resolve a fleet role, exact name or UDID, refusing ambiguous/unavailable devices."""
     name = f"kit-{target}" if target in ROLES else target
     matches = _matching(_devices(developer_dir), name)
-    if not matches and target in ROLES:
-        try:
-            toolchain = importlib.import_module("apple_kit.toolchain")
-        except ModuleNotFoundError as exc:
-            if exc.name != "apple_kit.toolchain":
-                raise
-            raise BlockedError("run `apple toolchain setup`") from None
-        toolchain.ensure_fleet()
-        matches = _matching(_devices(developer_dir), name)
     if not matches:
         raise BlockedError(f"simulator {name!r} unavailable; run `apple toolchain setup`")
     if len(matches) != 1:
@@ -653,9 +642,10 @@ def _project_app(app_slug):
 def build_run(slug, target="iphone", *, developer_dir=None):
     """Load app metadata from ``apple.toml`` at invocation time."""
     r = Receipt("sim build-run")
-    developer_dir = _developer_dir(developer_dir)
-    r.context.update(app=slug, developer_dir=developer_dir)
+    r.context["app"] = slug
     with r.stage("resolve") as st:
+        developer_dir = _developer_dir(developer_dir)
+        r.context["developer_dir"] = developer_dir
         key, app, cwd = _project_app(slug)
         cache_slug = key
         udid = resolve(target, developer_dir=developer_dir)
@@ -862,9 +852,9 @@ def pair(
     developer_dir: str | None = None,
 ) -> Receipt:
     r = Receipt("sim pair")
-    r.context["developer_dir"] = _developer_dir(developer_dir)
     if list_pairs:
         with r.stage("list") as st:
+            r.context["developer_dir"] = _developer_dir(developer_dir)
             raw = json.loads(_simctl("list", "pairs", "-j", developer_dir=developer_dir).stdout)
             pairs = raw.get("pairs", {})
             r.context["pairs"] = pairs
@@ -873,6 +863,7 @@ def pair(
         return r
 
     with r.stage("resolve") as st:
+        r.context["developer_dir"] = _developer_dir(developer_dir)
         watch_udid = resolve(watch, developer_dir=developer_dir)
         phone_udid = resolve(phone, developer_dir=developer_dir)
         r.context.update(watch_udid=watch_udid, phone_udid=phone_udid)

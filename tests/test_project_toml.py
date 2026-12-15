@@ -613,3 +613,9 @@ def test_cli_groups_complete():
     assert GROUPS["exec"][0] == "aqua"
     assert GROUPS["host"][0] == "governor"
     assert all(len(v) == 2 and v[1] for v in GROUPS.values())
+
+
+@pytest.mark.parametrize("key", ["watch_app", "signing_audit"])
+def test_app_subtables_must_be_tables(key):
+    with pytest.raises(ProjectError, match=key):
+        parse_project(MINIMAL + f"{key} = 123\n")

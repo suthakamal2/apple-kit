@@ -147,6 +147,8 @@ def _where(table: str) -> str:
 
 
 def _check_keys(table: str, data: dict, allowed: set[str]) -> None:
+    if not isinstance(data, dict):
+        raise ProjectError(f"{_where(table)} must be a table, got {type(data).__name__}")
     for key in data:
         if key not in allowed:
             raise ProjectError(f"unknown key {key!r} in {_where(table)}")

@@ -1,97 +1,73 @@
-# Troubleshooting
+# Diagnose a run
 
-What agents meet in practice when driving apple-kit, and what to do. Read the receipt (or
-stderr) before acting; each case below states which report you are looking at.
+Start with the [receipt rules](receipts.md). Keep the original command,
+execution host and evidence together. Check current state before repeating an
+install, write or account change, especially after an SSH disconnect.
 
-## Exit 2, stderr says `unknown group 'x' (try \`apple --help\`)`, no receipt
+## No receipt
 
-The group name is wrong. Run `apple --help` for the real group list. There is no receipt:
-nothing ran.
+| Symptom | What to check |
+|---|---|
+| Exit 0 with usage or version text | A bare group prints that group's help. Supply the intended verb and `--json`. `--mac-info` is also text only. |
+| Exit 2 with `apple … error` on stderr | Check the exact verb's `--help`. For example, `apple sim build-run --json` omits required `--app`. |
+| Missing SSH binary or SSH status 255 | For portable local work, set `KIT_APPLE_REMOTE=0` and omit `--mac-host` and `--mac-info`. Otherwise verify the authorised alias and non-interactive SSH access. A dropped connection can leave the outcome unknown. |
+| Mac probe works but a command fails to import `apple_kit` | Check `KIT_APPLE_PYTHON` on the client. It must name a Mac interpreter with apple-kit installed. A checkout alone may not be importable. |
+| Traceback, invalid JSON or inconsistent status | Record a redacted reproducer with version, host OS and exit status. Treat the outcome as unknown. Do not parse a human summary as proof. |
 
-## Exit 2, receipt with a single `load` stage: `blocked`, "group '…' is not available in this build"
+## Receipt present
 
-The group is registered but its module is not shipped in this particular build. Do not
-retry; the feature is simply absent here. Check `apple --help` for which groups exist and
-pick an alternative, or report the gap.
+Read the specific failed or blocked stage, even if another stage also reports a
+summary. Fix the cause before retrying. The following are common cases.
 
-## Exit 2, stderr: `ssh binary not found on this host` or `ssh to <host> failed (rc=255)`
+### Project and Swift
 
-You called a verb from a non-macOS host and the ssh forwarder could not reach a Mac — no
-receipt, nothing ran. Install/repair ssh, point `KIT_APPLE_SSH_HOST`/`--mac-host` at a
-reachable Mac (or `--mac-info` to probe), or set `KIT_APPLE_REMOTE=0` to run locally —
-portable verbs like `init` scaffolding and the `swift` analysis verbs work in place. The
-macOS-only verbs (simulator, device, Xcode) still need a Mac: with forwarding disabled some
-report `blocked` receipts, others exit non-zero without a receipt — forward them to a Mac
-instead of running them locally. Full detail:
-[REMOTE.md](../../../docs/REMOTE.md).
+- **Scaffold conflict.** Inspect the existing app directory and choose a fresh
+  slug or merge deliberately. Never use `--force` as a generic retry.
+- **Unknown app or several project files.** Verify the actual `apple.toml`,
+  execution directory and exact `[apps.<slug>]` table. Set `APPLE_KIT_PROJECT`
+  to a verified file on the execution host. A local environment override does
+  not configure the remote process.
+- **Missing Xcode project.** A scaffold supplies a package only. Check the app
+  shell, scheme and project paths before invoking a build.
+- **No SwiftPM package found.** Run `KIT_APPLE_REMOTE=0 apple swift discover --json`
+  from the intended local repository root. Inspect `SWIFT_REPO_ROOT` and
+  `SWIFT_GATE_EXCLUDE`. Discovery can succeed with no packages.
+- **Swift or Docker unavailable.** Static checks can still run. For a build,
+  verify the selected Swift toolchain or Docker daemon and image. For a compiler
+  error, inspect `context.stdout` for the first diagnostic.
 
-## `swift` stage `blocked`, detail contains `swift/docker unavailable`
+### Mac, simulator and device
 
-The swift gate could not execute at all: no native `swift` on PATH and no working `docker`.
-Install either (or run where one exists, e.g. a `swift:6.0` container) and re-run. A
-compile error in your package is a *failure* (exit 1), not this. See
-[commands.md](commands.md) for the gate's flags and
-[SWIFT-GATE.md](../../../docs/SWIFT-GATE.md) for the discovery rules.
+- **Missing group.** A blocked `load` stage naming a group unavailable in this
+  build means the dispatcher registered it but could not load its module.
+  Check the installed version on the execution host.
+- **GUI session unavailable.** Inspect `apple exec --status --json`. A reachable
+  SSH host may have no logged-in desktop. A missing broker alone can be harmless
+  because one-shot execution is available.
+- **Xcode, runtime or fleet issue.** Inspect the relevant `toolchain doctor`
+  stages. For example, a missing watchOS runtime can block the overall report
+  while an existing iOS simulator remains usable. Check the intended simulator
+  by UDID. Treat `toolchain setup` as a separate operation that can download
+  runtimes, create or rename simulators and change pairings. Duplicate Kit
+  role names block setup. Identify the devices before renaming anything.
+- **Simulator unavailable, ambiguous or shut down.** List available simulators,
+  match the exact UDID and runtime, and boot the intended one if necessary.
+  Never erase a simulator as a general recovery step.
+- **AXe unavailable or selector missing.** Check `axe` on the Mac's PATH or
+  at `~/.local/bin/axe`. Inspect the current `sim ui` tree for IDs, locale,
+  first-launch prompts and navigation state. Preserve the original assertion
+  until you know why it failed.
+- **Admission, disk or lock issue.** Check `apple host status --json`, free
+  space and any named lock holder. Wait for capacity or coordinate with the
+  owner. Leave lock files and resource limits intact.
+- **Physical device unavailable or locked.** Match the intended identifier in
+  `device list`. Check pairing, reachability, Developer Mode and any need for
+  the owner to unlock it. Never switch to another device to bypass the block.
+- **Signing or profile issue.** Confirm the account, team, app and signing mode.
+  Missing App Store Connect IDs can block a command. A configured but missing
+  private key can instead fail it. Verify Keychain or environment configuration
+  on the Mac without exposing values. A local `signing verify` audit needs a
+  configured signing audit and an embedded provisioning profile. Do not register
+  devices or regenerate profiles to diagnose an unrelated error.
 
-## Exit 2, `error:` on stderr about a missing argument or unknown flag
-
-A command-line/parse error: the flag name or argument is wrong. A parse error prints only
-`apple <group>: error: …` on stderr — there is no usage line and no receipt.
-(A missing required argument is the same kind of error, and no arguments at the top level
-prints only the usage.) Get the exact spelling with
-`<group> <verb> --help` instead of guessing (note: that help prints on stdout; usage lines
-mention the verb's real options). Nothing ran.
-
-## Stage `blocked` (exit 2, receipt exists)
-
-The environment is unready. The `blocked` stage's `detail` names the precondition; typical
-cases and fixes:
-
-- **simulator not booted** — boot it first; the `sim` group's boot verb does that.
-- **device locked** — unlock the device on the desk, or target another device.
-- **missing Xcode / tooling** — the host lacks the toolchain; the `toolchain` group can
-  diagnose (`doctor`) and install (`setup`).
-- **no GUI (Aqua) session** — the command needs a logged-in desktop session; running it
-  over a headless SSH hop will keep blocking.
-- **disk below the floor** — free space below the governor's minimum; the `detail` names
-  the floor. Adjust `KIT_APPLE_MIN_FREE_GIB` (a fallback applies when it is unset);
-  `disk_min_gb` in `apple.toml` does not set it.
-- **lock busy** — another process holds the named resource: the error line names the
-  holder (`pid=… since=… what=…`). Wait or coordinate; never delete lock files by hand.
-- **host not admitting work** — the host guard refuses when the box is overloaded; check
-  the `host` status verb and try when the load/pressure clears.
-- **ASC credentials missing** — the ASC API verbs block with a receipt whose `detail` names
-  the fix: `ASC credentials missing. Run:\n  apple signing setup <p8-path> <issuer-id> <key-id>`.
-  Store the credentials with `signing setup` (or the `ASC_ISSUER_ID`/`ASC_KEY_ID`/`ASC_PRIVATE_KEY_PATH`
-  environment variables) instead of retrying.
-
-After genuinely fixing the precondition, re-run. Before "fixing", read the detail — a
-plain retry almost always blocks again.
-
-## Stage `failed` (exit 1)
-
-A real error in the requested work: bad app slug, wrong path, build failure, a missing
-`.p8` key file (that one is the failed case: exit `1` with a receipt whose failed stage
-`detail` says `Private key not found at <path>. Re-run setup with the .p8 path.` — the
-message lives in the receipt, nothing is printed to stderr; the blocked case above covers
-credentials not being *configured* at all). The `detail` carries
-the exception type and message. Fix the cause;
-identical retries fail identically. If the receipt mentions missing `apple.toml` or an
-unknown app, create/repair the project file ([APPLE-TOML.md](../../../docs/APPLE-TOML.md)).
-
-## Later stages all `skipped`
-
-Not a bug: the verb stopped at the first failure. Fix the failed/blocked stage and re-run.
-
-## No receipt at all, or exit code that looks bizarre
-
-Recall the CLI-level cases: unknown group/option and parse errors produce stderr text and
-exit 2 without a receipt. `<group> <verb> --help` prints the verb's usage on stdout and
-exits `0`; group-level `apple <group> --help` prints the top-level usage, also exit `0`.
-`apple --version` and `apple --help` exit 0.
-
-## Where the evidence is
-
-Every run that produced a receipt leaves `receipt.json` (and any screenshots/logs) under
-`~/Library/Logs/apple-kit/<YYYYmmdd>-<HHMMSS>-<command>`. When you need to show why a run
-failed, cite those paths — they are also listed in the receipt's `artefacts`.
+See the [command workflows](commands.md) for target selection and prerequisites.

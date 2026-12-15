@@ -608,13 +608,12 @@ def _pair_fleet(xcode: Xcode, fleet: dict[str, str], events: list[str]) -> None:
     events.append("paired kit-watch with kit-iphone")
 
 
-def _remove_exact_duplicates(xcode, devices, keep, events) -> None:
-    for device in devices:
-        name = device["name"]
-        if name in keep and device["udid"] != keep[name]["udid"]:
-            with _hold(f"sim:{device['udid']}"):
-                _simctl(xcode, "delete", device["udid"])
-            events.append(f"deleted exact duplicate {name} {device['udid']}")
+def _check_fleet_names(devices, plan) -> None:
+    # Matching names tell us nothing about the app data stored on each simulator.
+    for role in plan:
+        name = f"kit-{role}"
+        if sum(d["name"] == name for d in devices) > 1:
+            raise BlockedError(f"multiple simulators named {name}: rename duplicates before setup")
 
 
 def _create_missing_fleet(xcode, plan, keep, events) -> dict[str, str]:
@@ -653,8 +652,8 @@ def _ensure_fleet(xcode: Xcode, events: list[str]) -> dict[str, str]:
     with _hold("fleet:kit"):
         plan = _fleet_plan(xcode)  # Validate all three roles before any mutation.
         devices = _devices(xcode)
+        _check_fleet_names(devices, plan)
         keep = _keepers(devices, plan, _pairs(xcode))
-        _remove_exact_duplicates(xcode, devices, keep, events)
         preserved = _preserve_old_fleet(xcode, keep, plan, events)
         fleet = _create_missing_fleet(xcode, plan, keep, events)
         _pair_fleet(xcode, fleet, events)
@@ -663,7 +662,7 @@ def _ensure_fleet(xcode: Xcode, events: list[str]) -> dict[str, str]:
 
 
 def ensure_fleet(*, developer_dir: str | None = None) -> dict[str, str]:
-    """Create missing fleet members, remove exact Kit duplicates and verify pairing."""
+    """Create missing fleet members, refuse duplicate role names and verify pairing."""
     return _ensure_fleet(_requested_xcode(developer_dir), [])
 
 

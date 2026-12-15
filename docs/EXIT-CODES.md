@@ -1,21 +1,14 @@
 # Exit codes
 
-The definitive contract is [`CONTRACT.md`](CONTRACT.md); this is the quick table.
+| Exit | With a receipt | Without a receipt |
+|---|---|---|
+| `0` | At least one stage passed, others passed or skipped. Check the target and required stages. | Help, version or Mac information. |
+| `1` | A failed stage, empty result or all steps skipped. | Inspect stderr for an unexpected error. |
+| `2` | Blocked, with no failures. Check prerequisites and inputs. | Usually invalid usage, missing SSH or an unreachable Mac. |
 
-| code | meaning |
-|---|---|
-| `0` | ok — the receipt passed (all stages `passed`/`skipped`, at least one passed) |
-| `1` | failed — a stage went wrong and the work did not happen; read the receipt before retrying |
-| `2` | blocked — an environmental precondition is unmet (missing Xcode, locked phone, no GUI session, low disk, busy lock); alternatively a CLI usage error (unknown group, bad flag, parse error — message on stderr, no receipt), or a group whose module is not part of this build |
+Failure takes precedence over a block. Earlier stages may have changed state.
+SSH can also return other process statuses. A disconnect leaves the outcome
+uncertain. Check before retrying.
 
-Notes:
-
-- `blocked` vs `failed`: `blocked` means *fix the environment and re-run*; `failed` means
-  the verb itself hit an error — do not blindly retry.
-- `--json` prints the receipt JSON on stdout in **all** outcome cases; the exit code rules
-  do not change.
-- Receipts and artefacts are written under `~/Library/Logs/apple-kit` regardless of exit code.
-- `apple --help`, `apple --version` and a bare group name exit `0`. Top-level usage errors
-  exit `2` with no receipt.
-- On a non-macOS host a missing ssh binary or an unreachable Mac is also exit `2` with a
-  one-line stderr message and no receipt — see [REMOTE.md](REMOTE.md).
+[Receipt contract](CONTRACT.md) · [Remote execution](REMOTE.md) ·
+[Diagnose a run](../skills/apple-dev/references/troubleshooting.md)

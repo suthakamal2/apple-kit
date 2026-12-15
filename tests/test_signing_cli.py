@@ -142,3 +142,25 @@ def test_verify_parser_owns_its_own_options():
                             "--app-slug", "demo", "--project", "apple.toml"])
     assert (ns.app, ns.app_slug, ns.project) == ("Demo.app", "demo", "apple.toml")
     assert ns.handler is signing._verify_handler
+
+
+@pytest.mark.parametrize("flags,expected", [([], []), (["--caps", "aps"], ["PUSH_NOTIFICATIONS"])])
+def test_pipeline_only_enables_requested_capabilities(monkeypatch, capsys, flags, expected):
+    """Exercise the command line and profile flow with no account or Keychain access."""
+    enabled, profiles = [], []
+    cert = {"id": "C", "attributes": {"certificateType": "DEVELOPMENT"}}
+    monkeypatch.setattr(signing, "_all_pages", lambda path: [cert] if "certificates" in path else [])
+    monkeypatch.setattr(signing, "_find_bundle", lambda name: {"id": "B", "attributes": {"identifier": name}})
+    monkeypatch.setattr(signing, "_request", lambda *args: {"data": []})
+    monkeypatch.setattr(signing, "_enable_capability", lambda _, cap: enabled.append(cap))
+    monkeypatch.setattr(signing, "_download_profile", lambda pid: "demo.mobileprovision")
+
+    def create(bundle, *args, **kwargs):
+        profiles.append(bundle)
+        return {"data": {"id": "P"}}
+
+    monkeypatch.setattr(signing, "_create_profile", create)
+    assert cli.main(["--json", "signing", "pipeline", BUNDLE, *flags]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"]
+    assert profiles == ["B"]
+    assert enabled == expected

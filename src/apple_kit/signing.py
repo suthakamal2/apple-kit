@@ -1125,7 +1125,8 @@ def _build_tree(sub, *, add) -> Any:
 
     pp = add(sub, "pipeline", cmd_pipeline, help="ensure caps + mint + install per bundle")
     pp.add_argument("bundle_ids", nargs="+")
-    pp.add_argument("--caps", nargs="+", default=["HEALTHKIT", "PUSH_NOTIFICATIONS"])
+    pp.add_argument("--caps", nargs="+", default=[],
+                    help="enable these capabilities on each bundle before creating profiles (default: none)")
 
     return s
 
@@ -1230,7 +1231,7 @@ def register(subparsers) -> None:
 
     v = verbs.add_parser("verify", help="audit a built .app's profile and entitlements")
     v.add_argument("app", help="path to the built .app directory")
-    v.add_argument("--app-slug", help="apple.toml app slug (default: derived from the bundle id)")
+    v.add_argument("--app-slug", help="apple.toml app slug (default: match the .app directory name to a bundle ID)")
     v.add_argument("--project", help="path to apple.toml (default: discovered upward)")
     v.set_defaults(handler=_verify_handler)
 

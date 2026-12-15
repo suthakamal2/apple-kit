@@ -1,100 +1,145 @@
-# The Swift gate (`apple swift`)
+# Check, build and test Swift packages
 
-The `swift` group ([`src/apple_kit/swift_gate.py`](../src/apple_kit/swift_gate.py)) is the
-Linux build/test/lint gate for portable SwiftPM packages: **`swift check`** (lint Apple-only
-framework imports and Swift guards, no build), **`swift build`**, **`swift test`**
-(swift build + test), **`swift all`** (check + build + test, the CI gate), plus four analysis
-verbs that need no Swift toolchain at all: **`swift discover`**, **`swift complexity`**,
-**`swift guard`** and **`swift boundaries`** (forbidden imports/text rules). This file
-states exactly how the gate decides what to build and what "blocked" means.
+Run `apple swift` from the directory **containing** `apps/`. On Linux the CLI
+[forwards to a Mac](REMOTE.md) by default. For local development or Linux CI,
+set `KIT_APPLE_REMOTE=0`. The gate works without `apple.toml`.
 
-## Package discovery: empty by default
+Try this in an empty directory with `apple` installed. These commands use Python only.
 
-The gate has **no knowledge of any particular repository**. The built-in package sets are
-empty at source:
+```sh
+export KIT_APPLE_REMOTE=0
+apple init demo
+apple swift discover
+apple swift check apps/demo/Core --strict-complexity
+```
 
-- `APPLE_ONLY_PACKAGES`, `VENDOR_EXCLUDED_PACKAGES`, `HYBRID_APPLE_PACKAGES` — all empty.
-- The excluded set actually used is `LINUX_EXCLUDED_PACKAGES = (those three empty sets) ∪
-  {paths named in `SWIFT_GATE_EXCLUDE`}`.
+Discovery should print `apps/demo/Core` and the check should report one passing package.
+With Swift 6 or Docker available, run the build and unit tests too.
 
-So out of the box every gate verb operates on **every SwiftPM package it discovers** under
-`apps/` of the resolved repo root (`discover` lists them; with `--json` the CLI still
-prints the receipt with the list as plain text inside `context.stdout`, not the list as
-JSON).
-You shape that with flags and environment, never by editing the module:
+```sh
+KIT_APPLE_REMOTE=0 apple swift all apps/demo/Core --json
+```
 
-| control | effect |
+## Choose a command
+
+| Command | What runs | Needs Swift or Docker |
+|---|---|---|
+| `apple swift discover` | List eligible package paths under `apps/`. | No |
+| `apple swift check` | Check imports, manifests, tests, unsafe C globals and complexity. | No |
+| `apple swift build` | Run `swift build`. | Yes |
+| `apple swift test` | Run `swift build`, then `swift test` if the build passed. | Yes |
+| `apple swift all` | Run `check` and `test` for each selected package. A failed check still allows the build to run. | Yes |
+| `apple swift complexity` | Report estimated cyclomatic complexity by function. | No |
+| `apple swift guard` | Check Swift 6 migration rules across the repository or a Git diff. | No |
+| `apple swift boundaries` | Enforce explicit package, import and text rules. | No |
+
+### Select packages
+
+`SWIFT_REPO_ROOT` sets the repository root, which defaults to the working directory.
+[`swift_gate.py`](../src/apple_kit/swift_gate.py) discovers `apps/**/Package.swift`
+in sorted order, skipping `.build` and `.swiftpm`. There are no built-in package exclusions.
+Set `SWIFT_GATE_EXCLUDE` to comma-separated, repository-relative package directories,
+e.g. `apps/demo/Interface,apps/demo/Vendor/BinaryDep`. Matches are exact.
+
+The same selection rules apply to `check`, `build`, `test` and `all`.
+
+- **Omit targets to run every discovered package.** A parent directory such as
+  `apps` selects every package beneath it. An exact package path selects that package alone. Overlapping targets are deduplicated.
+- A path inside a discovered package also selects it. A bare name such as `Core`
+  selects every directory of that name if there is no direct path match.
+- An unmatched target blocks the whole run, even if another target matched.
+  Empty discovery blocks these four commands. `discover` itself succeeds with an empty list.
+
+With no targets, `check` and `all` also audit non-vendored `Package.swift` and
+`project.yml` files under `apps/` and `clients/`. That extra scan can include packages
+excluded by `SWIFT_GATE_EXCLUDE`. The three analysis commands below also have their
+own scope.
+
+### Understand a failed check
+
+- The import check scans Swift files in `Sources/` and `Tests/`. It flags Apple
+  frameworks such as `SwiftUI`, `UIKit` and `HealthKit` even inside `#if canImport`.
+  Keep platform code in the app target. `Foundation`, `Dispatch`, `Darwin` and
+  `Glibc` are allowed.
+- The gate expects `// swift-tools-version: 6.0` or newer and checks for Swift 5
+  language settings, synchronous `@MainActor` XCTest methods and unsafe references
+  to `vm_page_size` or `vm_kernel_page_size`.
+- Functions over the complexity ceiling (default 15) produce warnings. Use
+  `--strict-complexity` on `check` or `all` to fail on unsuppressed findings.
+  `--max-cc N` changes the ceiling.
+
+## Analyse a directory or diff
+
+These examples use the same scaffold. Each command can run independently.
+
+```sh
+export KIT_APPLE_REMOTE=0
+apple swift complexity apps/demo/Core --max-cc 15 --fail-over-ceiling
+apple swift guard
+apple swift boundaries --root apps/demo --require Core \
+  --forbid-import UIKit --forbid-pattern 'example[.]invalid'
+```
+
+**Complexity** accepts Swift files, directories or packages. It scans `apps/` by
+default and uses `Sources/` and `Tests/` when given a package. The report is advisory
+unless you pass `--fail-over-ceiling`. A missing path produces a warning and can
+leave you with an empty report.
+
+**Guard** checks manifests and unsafe C globals in `apps/` and `clients/`, skipping
+`Vendor/` and build directories. Use either `--staged` or `--range origin/main...HEAD`
+to check a Git diff instead. Diff checks include concurrency rules.
+`--strict-advisory` makes advisory findings fail the command.
+
+**Boundaries** scans packages recursively from `--root` (default `SWIFT_REPO_ROOT`
+or the working directory). Each `--require` selects a package path relative to that
+root and requires a manifest, Swift sources and tests. Without `--require`, the
+command scans all discovered packages and can pass with none. Repeat
+`--forbid-import` for exact module names and `--forbid-pattern` for case-insensitive,
+line-by-line regular expressions, including comments and strings. There are no
+default forbidden imports or patterns. See [`boundaries.py`](../src/apple_kit/boundaries.py).
+
+## Choose a build environment
+
+The gate uses `swift` on `PATH` when available and otherwise tries Docker. Use
+`--native` or `--docker` to choose explicitly. A native Mac build exercises the
+Mac toolchain. To check Linux compatibility on a Mac, use `--docker`. The container
+mounts the nearest ancestor named `apps` at `/apps`, so dependencies outside that
+tree may be unavailable.
+
+| Control | Behaviour |
 |---|---|
-| `SWIFT_REPO_ROOT` | repo root the gate resolves packages against (**default: the current working directory** at import time) |
-| `SWIFT_GATE_EXCLUDE` | comma-separated repo-relative package paths the Linux gate must skip, e.g. `apps/ios/AppUI,apps/ios/Vendor/BinaryDep` |
-| positional `packages ...` | per-invocation: only the named package directories (or any path inside one); none given = all discovered, minus excludes |
-| `--require NAME` / `--forbid-import NAME` / `--forbid-pattern REGEX` (boundaries) | boundary rules, each repeatable |
+| `--image IMAGE` | Overrides `SWIFT_IMAGE`. Default Docker image is `swift:6.0`. |
+| `SWIFT_DOCKER_CPUS`, `SWIFT_DOCKER_MEMORY` | Docker limits, default `3` CPUs and `4g` memory. |
+| `SWIFT_BUILD_JOBS` | Passes `--jobs` to SwiftPM. Leave unset for SwiftPM's own default. |
+| `--step-timeout S` | Overrides `SWIFT_GATE_STEP_TIMEOUT` (default 1200 seconds). Applies per native command or per Docker run, which can include both build and test. |
+| `--no-scratch-cache` | Disables automatic scratch directory selection. Equivalent to `KIT_SWIFT_NO_SCRATCH=1`. |
+| `--cache-dir DIR` | Docker only. Overrides automatic scratch selection. Multiple packages get separate subdirectories. |
 
-The gate's import lint flags Apple-only frameworks (`SwiftUI`, `UIKit`, `AppKit`, `WatchKit`,
-`ARKit`, `HealthKit`, …) — a package that builds on Linux is by definition the portable
-layer, so such an import belongs in the Mac-only Shell target. Deliberately *not* flagged:
-`Darwin`, `Glibc`, `Foundation`, `Dispatch` — guarding a Darwin-only call behind
-`#if canImport(Darwin)` is the portable pattern, and guarded Apple-framework code is still
-reported because the logic leaked into the core.
+Automatic scratch selection looks for a writable location with at least 1 GiB free.
+Set `KIT_SWIFT_SCRATCH_ROOT` to choose a root. Otherwise the gate tries
+`$HOT_TMP/swift-scratch` when configured, then `/dev/shm/kit/swift-scratch`.
+Without a scratch directory, native SwiftPM uses its normal build location and
+Docker uses a per-package cache under `$FAST_TMP/swiftci-cache` or `/tmp/swiftci-cache`.
 
-## Toolchain selection (native vs docker), and exit 2
+## Read the result
 
-Per build/test/check invocation the gate picks an execution plan:
+`--json` returns an [apple-kit receipt](CONTRACT.md). Use `exit_code` and
+`stages[0].status` for automation. The full command output, including diagnostic
+text, is in `context.stdout`. For example, the paths from `discover` are plain text
+in that field. A stage's `detail` may show just the final summary.
 
-- runs `swift` **natively** when it is on `PATH` (e.g. inside a `swift:6.0` CI container, or
-  a Mac with Xcode's toolchain on PATH);
-- otherwise wraps each package step in **`docker run`** with the gate image;
-- `--native` forces the native swift (no docker), `--docker` forces docker (ignoring native
-  swift), and `--image IMAGE` overrides the image (`--image` default `swift:6.0`, itself
-  overridable through the `SWIFT_IMAGE` environment variable);
-- docker runs are capped so one runaway build cannot starve the host: `SWIFT_DOCKER_CPUS`
-  (default `3`), `SWIFT_DOCKER_MEMORY` (default `4g`); `SWIFT_BUILD_JOBS` caps parallel
-  `swift-frontend` processes (unset keeps SwiftPM's default of one per core).
-
-**`blocked` (exit 2)** means the gate could not run, and the stage's detail names why. The
-most common cause is an *environmental problem the gate diagnosed itself*: the verb could
-not run at all because there is **no usable Swift toolchain** — neither a native `swift` on
-PATH nor a working `docker`. That cause's detail contains the fixed phrase
-`swift/docker unavailable` followed by the underlying error. Install one of the two and
-re-run. Other causes exist too: `boundaries --forbid-pattern` with an invalid regular
-expression and `guard --range` with an invalid git range also exit 2 with their own detail
-text (`invalid --forbid-pattern: …`, a `git diff failed: …` message). A compile error in
-your package is a **failure (exit 1)**, never blocked — even if its message happens to
-contain the word "unavailable".
-
-The same distinction is visible in the receipt: the group maps each verb's return code onto
-a stage status (`rc 0` → passed, `rc 2` or the unavailable phrase → blocked, anything else →
-failed) and keeps the verb's captured output in the receipt `context.stdout`.
-
-## Caching and timeouts
-
-| flag / env | effect |
+| Exit | Meaning |
 |---|---|
-| `--cache-dir DIR` | persistent build cache directory (overrides the default `$FAST_TMP/swiftci-cache/<sha1>`, falling back to `/tmp/swiftci-cache/<sha1>` when `$FAST_TMP` is unset) |
-| `--step-timeout S` | per-step wall-clock timeout in seconds (default: 1200, or `SWIFT_GATE_STEP_TIMEOUT` when set) |
-| `--no-scratch-cache` | disable the RAM-disk scratch cache (the `--scratch-path` mechanism that keeps root-owned `.build` data out of the mounted source tree) |
-| `--max-cc N` | cyclomatic complexity ceiling (default 15) |
-| `--strict-complexity` (check verbs) | fail `check` when any Swift function exceeds `--max-cc` |
-| `--fail-over-ceiling` (complexity) | exit non-zero if any unsuppressed function exceeds `--max-cc` |
+| `0` | Passed. See the scope notes above for commands that allow empty results. |
+| `1` | Failed. Examples include lint findings, compilation errors, failed tests, timeouts and a Docker process exiting with an error. |
+| `2` | Blocked. Check for unmatched packages, a missing executable (`swift/docker unavailable`), an unwritable Docker cache, an invalid regular expression or a failed Git diff. CLI usage errors also exit 2 and have no receipt. |
 
-## The other verbs
+## Test apple-kit's own Swift package
 
-- **`swift discover [--json]`** — list discovered SwiftPM packages (respects
-  `SWIFT_REPO_ROOT` and `SWIFT_GATE_EXCLUDE`).
-- **`swift complexity [PATH ...] [--max-cc N] [--json] [--fail-over-ceiling]`** — scan Swift
-  files or directories for complexity hotspots; no toolchain needed.
-- **`swift guard [--staged | --range R] [--strict-advisory] [--json]`** — run the Swift 6
-  manifest, unsafe-C-global and diff concurrency guards over the current working tree
-  (`--staged` for the staged diff, `--range` for a git range such as `origin/main...HEAD`;
-  the two are mutually exclusive). `--strict-advisory` makes advisory findings exit
-  non-zero too.
-- **`swift boundaries [--root DIR] [--require NAME] [--forbid-import NAME]
-  [--forbid-pattern REGEX] [--json]`** — check package boundary hygiene: a `--require`
-  package must exist and pass, sources/tests must not import a `--forbid-import` module or
-  contain a `--forbid-pattern` match (case-insensitive). No Swift toolchain needed.
+`swift/DebugBridgeCore` sits outside `apps/`. From the apple-kit checkout, use
+SwiftPM directly with Swift 6.
 
-## Checking this repository's Swift package
-
-There is no hosted CI. Run `swift build` and `swift test` in `swift/DebugBridgeCore`, natively
-or inside a `swift:6.0` container (the native-swift path, no docker). The toolchain is the same one
-`swift check/build/test/all` would pick there.
+```sh
+swift build --package-path swift/DebugBridgeCore
+swift test --package-path swift/DebugBridgeCore
+```

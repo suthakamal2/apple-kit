@@ -1177,7 +1177,7 @@ WIRING = [
     (["profiles", "ensure-adhoc", "com.x"], {"bundle_id": "com.x", "name": None}),
     (["profiles", "download", "P"], {"profile_id": "P"}),
     (["pipeline", "com.x", "com.y"],
-     {"bundle_ids": ["com.x", "com.y"], "caps": ["HEALTHKIT", "PUSH_NOTIFICATIONS"]}),
+     {"bundle_ids": ["com.x", "com.y"], "caps": []}),
     (["pipeline", "com.x", "--caps", "WALLET"],
      {"bundle_ids": ["com.x"], "caps": ["WALLET"]}),
 ]
@@ -1288,7 +1288,7 @@ def test_register_parses_asc_verbs_into_a_documented_namespace():
     assert (ns.bundle_id, ns.name, ns.platform) == ("com.example.demo", "N", "IOS")
     ns = parser.parse_args(["signing", "pipeline", "com.example.demo"])
     assert ns.bundle_ids == ["com.example.demo"]
-    assert ns.caps == ["HEALTHKIT", "PUSH_NOTIFICATIONS"]
+    assert ns.caps == []  # No implicit capability changes on a developer account.
 
 
 def test_register_group_rejects_unknown_command():

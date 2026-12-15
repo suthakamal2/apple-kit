@@ -71,8 +71,8 @@ def render(text: str, values: dict[str, str]) -> str:
 def _validate_name(name: str) -> None:
     if not isinstance(name, str) or not name.strip():
         raise ValueError("name must be a non-empty string")
-    if not re.search(r"[0-9A-Za-z]", name):
-        raise ValueError(f"invalid name {name!r}: use letters or digits (e.g. demo-app)")
+    if not re.match(r"[^a-zA-Z0-9]*[a-zA-Z]", name):
+        raise ValueError(f"invalid name {name!r}: first alphanumeric character must be an ASCII letter (e.g. demo-app)")
 
 
 def _values(name: str, platforms: list[str]) -> dict[str, str]:
@@ -83,28 +83,45 @@ def _values(name: str, platforms: list[str]) -> dict[str, str]:
     }
 
 
+def _check_target(app_dir: Path, target: Path) -> None:
+    """Never replace linked files or descend through links inside the generated tree."""
+    current = target
+    while current != app_dir.parent:
+        if current.is_symlink():
+            raise ValueError(f"refusing to write through symlink: {current}")
+        current = current.parent
+    if target.exists() and not target.is_file():
+        raise FileExistsError(f"{target} is not a regular file")
+
+
 def generate(name: str, platforms: list[str], apps_dir: Path, force: bool) -> Path:
     """Write the Core package skeleton. Returns the package dir. Raises on conflict."""
     _validate_name(name)
+    if len(set(platforms)) != len(platforms):
+        raise ValueError("duplicate platforms: specify each platform once")
     for p in platforms:
         if p not in PLATFORM_MAP:
             raise ValueError(f"unknown platform '{p}' (choose from {', '.join(PLATFORM_MAP)})")
     values = _values(name, platforms)
     app_dir = Path(apps_dir) / slugify(name)
     pkg_dir = app_dir / "Core"
-    if pkg_dir.exists() and not force:
-        raise FileExistsError(f"{pkg_dir} already exists (use --force to overwrite)")
+    if not force:
+        for path in (pkg_dir, app_dir / "README.md"):
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(f"{path} already exists (use --force to overwrite)")
 
-    for template, output in FILES:
-        content = render((TEMPLATES / template).read_text(encoding="utf-8"), values)
-        target = app_dir / render(output, values)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-
+    files = [(template, app_dir / render(output, values)) for template, output in FILES]
     project = app_dir / PROJECT_FILE
     if not project.exists():
-        project.write_text(render((TEMPLATES / PROJECT_TEMPLATE).read_text(encoding="utf-8"), values),
-                           encoding="utf-8")
+        files.append((PROJECT_TEMPLATE, project))
+    for _, target in files:
+        _check_target(app_dir, target)
+
+    for template, target in files:
+        content = render((TEMPLATES / template).read_text(encoding="utf-8"), values)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w" if force and target != project else "x", encoding="utf-8") as stream:
+            stream.write(content)
     return pkg_dir
 
 
@@ -172,7 +189,7 @@ def register(subparsers) -> None:
         help=f"comma-separated (default: {','.join(DEFAULT_PLATFORMS)}; choices: {','.join(PLATFORM_MAP)})",
     )
     core.add_argument("--apps-dir", default="apps", help="directory that holds app folders (default: ./apps)")
-    core.add_argument("--force", action="store_true", help="overwrite an existing package")
+    core.add_argument("--force", action="store_true", help="overwrite template files including README.md, preserving apple.toml")
     core.set_defaults(handler=_core)
     listing = verbs.add_parser("list-templates", help="list the bundled template sets")
     listing.set_defaults(handler=_list)

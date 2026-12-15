@@ -10,7 +10,7 @@ From a checkout, no external services needed:
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
-pip install -e .[dev]
+python -m pip install -e '.[dev]'
 python -m pytest -q
 ```
 
@@ -64,10 +64,36 @@ characterisation fixtures.
 ## Tests
 
 - There is no hosted CI: run the checks below locally before sending a change.
-- `python -m pytest -q` runs the default suite (the pre-port characterisation tests under
-  `tests/characterisation/original/` are opt-in via `AK_ORIGINAL=1` and not collected).
+- `python -m pytest -q` includes the characterisation suite in
+  `tests/characterisation/retargeted/`. Explain intentional behaviour changes and
+  include a regression that failed before your fix.
 - Keep `pytest.mark.macos` for tests that need macOS tooling so the Linux suite stays green.
 - Swift: `cd swift/DebugBridgeCore && swift build && swift test` (natively, or in a
   `swift:6.0` container).
 - New behaviour: prefer tests that pin the receipt (stages, exit code, JSON) — they break
   loudly when a CLI contract changes.
+
+## Before opening a pull request
+
+Include a small reproducer, expected and observed behaviour, the OS and Python
+version, and the checks you ran. State which Mac, simulator or signing paths
+remain untested. Share redacted stage details instead of full receipts.
+
+For CLI changes, exercise the installed entry point outside the checkout.
+From the source root, with the development environment active, run
+
+```sh
+example="$PWD/examples/tick"
+(
+  set -eu
+  cd "$(mktemp -d)"
+  export KIT_APPLE_REMOTE=0
+  sh "$example/prepare.sh"
+  apple swift check apps/tick/Core --json
+)
+```
+
+This tests scaffold generation and static checks without Xcode. For a Mac
+integration change, follow the [Tick walkthrough](examples/tick/) on a disposable
+simulator and check the UI assertion too. Keep the [agent skill](skills/apple-dev/)
+and [receipt contract](docs/CONTRACT.md) in sync with command behaviour.

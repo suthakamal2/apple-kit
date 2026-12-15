@@ -1,164 +1,107 @@
-# The receipt contract
+# Reading an apple-kit receipt
 
-Verb handlers return a **receipt**: a small report of per-stage statuses, timings,
-structured data and artefact paths. The receipt is how the CLI reports — whether the work
-happened, what blocked it, and where the evidence lives. If a raw traceback escapes a verb
-instead (as on a host missing the platform tooling), that is a bug in the verb, not part of
-this contract.
+A receipt records one command on the host that ran it. Use it to answer three
+questions. Did the command finish? Did it act on the intended target? Which
+steps have already changed state?
 
-The authoritative implementation is `src/apple_kit/receipt.py`; the JSON shape and exit-code
-rules below are verified against it, not aspirational.
+## A first receipt
 
-## Receipt stages
-
-A verb's handler appends **stages**, each with:
-
-| field | type | meaning |
-|---|---|---|
-| `name` | string | short stage name, e.g. `boot`, `build`, `install`, `launch`, `verify` |
-| `status` | string | one of `passed`, `failed`, `blocked`, `skipped` |
-| `detail` | string | one-line human summary (the exception text on failure) |
-| `duration_s` | number | wall-clock seconds for the stage, rounded to 3 decimals |
-| `log_path` | string / null | path to a per-stage log, when one is written |
-| `data` | object | structured stage payload (verdicts, pids, counts, …) |
-
-Statuses mean exactly this:
-
-- **`passed`** — the stage completed successfully.
-- **`failed`** — the stage raised. The work genuinely did not happen; the `detail` carries the
-  exception type and message. Do not blindly retry: read the receipt first.
-- **`blocked`** — an *environmental precondition is unmet*: missing Xcode, a locked phone,
-  no GUI (Aqua) session, low disk, a busy lock. A verb raises a dedicated blocked error and
-  the harness records it as `blocked` rather than `failed`. Fixing the environment and
-  re-running is meaningful here, unlike after `failed`.
-- **`skipped`** — the stage did not run because an earlier stage already failed or blocked
-  (a well-behaved verb checks the receipt and skips the remaining work).
-
-## Success and exit-code rules
-
-```python
-ok        = len(stages) > 0
-          and all(s.status in ("passed", "skipped") for s in stages)
-          and any(s.status == "passed" for s in stages)
-exit_code = 0 if ok else (2 if any blocked and no failed else 1)
+```sh
+KIT_APPLE_REMOTE=0 apple init list-templates --json
 ```
 
-In words:
-
-- **`0`** — the receipt is ok: at least one stage passed and no stage failed or blocked.
-- **`1`** — **failure.** Some stage was `failed` (or the receipt ended up neither ok nor
-  purely blocked). The command did not do what it promised.
-- **`2`** — **blocked.** At least one stage was `blocked` and none were `failed` — the
-  environment prevented the work. (Also used for CLI usage errors; see below.)
-- An empty receipt (no stages at all) is never ok.
-
-## JSON shape (`--json`)
-
-`--json` may appear **anywhere** on the command line; the CLI strips it before parsing.
-When present, the receipt is printed on **stdout** as indented JSON (and only the JSON is
-printed), regardless of the receipt's outcome. The process exit code still follows the
-rules above.
-
-Real shape, produced by `Receipt.to_dict()` plus the `receipt.json` entry `cli._emit`
-appends to `artefacts` (fake values):
+This command lists the bundled templates. It writes a receipt without creating
+a project. A successful result looks like this, with example paths and timing.
 
 ```json
 {
-  "command": "sim launch",
-  "ok": false,
-  "exit_code": 2,
+  "command": "init list-templates",
+  "ok": true,
+  "exit_code": 0,
   "stages": [
     {
-      "name": "launch",
+      "name": "scaffold",
       "status": "passed",
-      "detail": "com.example.demo",
+      "detail": "1 template set(s)",
       "duration_s": 0.0,
       "log_path": null,
-      "data": {
-        "pid": 1234
-      }
-    },
-    {
-      "name": "verify",
-      "status": "blocked",
-      "detail": "simulator is not booted",
-      "duration_s": 0.0,
-      "log_path": null,
-      "data": {}
+      "data": {"templates": ["core-shell"]}
     }
   ],
-  "context": {
-    "sim": "Demo iPhone"
-  },
+  "context": {"stdout": "core-shell"},
   "artefacts": [
-    "/Users/you/Library/Logs/apple-kit/20261214-101500-sim-launch/shot.png",
-    "/Users/you/Library/Logs/apple-kit/20261214-101500-sim-launch/receipt.json"
+    "/Users/you/Library/Logs/apple-kit/20261214-101500-init-list-templates/receipt.json"
   ],
-  "evidence_dir": "/Users/you/Library/Logs/apple-kit/20261214-101500-sim-launch"
+  "evidence_dir": "/Users/you/Library/Logs/apple-kit/20261214-101500-init-list-templates"
 }
 ```
 
-Fields:
+[Run a Python parser for this example](../skills/apple-dev/references/receipts.md#a-local-check-in-python).
+It checks the process status, command, specific stage and template name. Capture
+stdout and stderr separately, including on non-zero exits. Mixing progress
+messages from stderr into stdout can corrupt the JSON.
 
-| field | meaning |
+## Decide whether to continue
+
+| Receipt | Process exit | Meaning |
+|---|---|---|
+| At least one stage passed and all others passed or skipped | 0 | `ok` is true. Confirm the required work ran on the intended target. |
+| At least one stage failed | 1 | `ok` is false. Failure takes precedence over a blocked stage. |
+| At least one stage blocked and none failed | 2 | `ok` is false. Inspect the missing prerequisite, selector or input. |
+| No stages or only skipped stages | 1 | There is no positive result. |
+
+For example, a simulator install can pass before launch fails. An account
+change can succeed before a later profile step blocks. A receipt records
+progress without rolling back earlier changes. Inspect state before retrying.
+
+**No receipt** is a separate outcome. Help, bare group usage, `--version`
+and [`--mac-info`](REMOTE.md) print text. Bad arguments and common SSH
+failures exit 2 with stderr. If the connection drops, the remote command may
+have started. Treat a traceback, malformed output or mismatched exit code as
+an unknown result and keep the diagnostics.
+
+## Fields
+
+| Top-level field | Meaning |
 |---|---|
-| `command` | the verb invoked, e.g. `sim launch`, `host install-guard` |
-| `ok` | the rule above |
-| `exit_code` | the receipt's exit code; the process exits with this |
-| `stages` | the stage list, in execution order |
-| `context` | verb-level context the handler chose to attach (`stdout` tails, selectors, target names) |
-| `artefacts` | paths of files written this run: screenshots, logs, the receipt itself |
-| `evidence_dir` | **present only once the receipt has been flushed to disk** (a verb or the CLI touched the evidence directory); omitted otherwise |
+| `command` | String identifying the operation. Shorthand `init demo` reports `init core`. |
+| `ok`, `exit_code` | Boolean and integer derived from the stage list. |
+| `stages` | Ordered array. A command may stop early or explicitly skip optional work. |
+| `context` | Object with command-specific values such as `udid`, `bundle` or captured `stdout`. |
+| `artefacts` | Array of file or directory paths on the executing host. Relative paths use the command's working directory. |
+| `evidence_dir` | Optional directory allocated for this run. Its presence alone cannot confirm that a file was saved. |
+| `pulled` | With remote `--pull DIR --json`, a map of successfully copied remote paths to local paths. |
 
-## Human-readable output (no `--json`)
+| Stage field | Meaning |
+|---|---|
+| `name` | Step identifier such as `resolve`, `install` or `verify`. |
+| `status` | `passed`, `failed`, `blocked` or `skipped`. |
+| `detail` | Human-readable diagnostic. Avoid using its wording as an API. |
+| `duration_s` | Seconds, rounded to milliseconds for timed stages. Untimed stages report zero. |
+| `log_path` | Log path or `null`. |
+| `data` | Object of step-specific results. It can be empty. |
 
-Without `--json` the CLI prints a stage summary with one mark per stage —
-`✓` passed, `✗` failed, `⊘` blocked, `·` skipped — then any artefact paths:
+## Choose proof that matches the task
 
-```text
-FAIL  sim launch
-  ✓ launch            0.0s  com.example.demo
-  ⊘ verify            0.0s  simulator is not booted
-```
+| Claim | Evidence to require |
+|---|---|
+| Generated the right package | Passed `scaffold` stage with the expected `data.package`. |
+| Ran tests | Passing `swift all` or `swift test` for the selected path. Inspect `context.stdout` for scope. `swift check` runs static checks only. |
+| Launched the right app | `sim build-run` with the expected `context.udid`, `context.bundle` and passed `verify`. |
+| Verified a UI change | A passed assertion on the new state, as in [Tick](../examples/tick/scenario.json). With `agent run`, require `--success` and inspect the `verdict` stage. |
 
-If the handler attached a captured `stdout` string in the receipt context, it is printed
-after the summary.
+## Storage and output
 
-## Evidence directory
+Without `--json` the CLI prints a human summary. Put `--json` before any
+`--` separator. For example, in `apple --json exec -- tool --json`, the
+second flag belongs to the child.
 
-When a receipt is flushed by the CLI (always, on any outcome), it is written to:
+The CLI tries to save `receipt.json` under `~/Library/Logs/apple-kit/` on
+every handled outcome. Same-second commands get distinct directories.
+Use the returned path instead of constructing it. If saving the receipt fails,
+the CLI warns on stderr and still emits the result. Preserve stdout in your
+job runner. Copying artefacts from a Mac is best effort and can fail separately.
 
-```text
-~/Library/Logs/apple-kit/<YYYYmmdd>-<HHMMSS>-<command-with-dashes>/receipt.json
-```
-
-The directory is created on demand; that path is listed in the receipt's `artefacts`, and
-the same directory holds any other artefacts the verb wrote (screenshots, captured logs).
-If the evidence directory cannot be created the failure is swallowed — the receipt still
-prints and the exit code is unaffected.
-
-## CLI-level exit codes (no receipt)
-
-Some conditions are rejected before any verb handler runs and produce **no receipt at all**
-— each with its own stderr shape, not a blanket "message plus usage":
-
-- no arguments at all: only the usage text on stderr (no error message), exit code `2`;
-- an **unknown group** (`apple nosuch … → error: unknown group 'nosuch' (try `apple --help`)`);
-- a parse error within a group or verb (wrong flag, missing required argument): only
-  `apple <group>: error: …` on stderr — there is no usage line next to it.
-
-The top-level entry `apple --help` / `apple --version` / a bare group name exit `0`;
-a group whose module is not part of this build (see `cli.GROUPS`) returns a single-stage
-receipt with a `blocked` stage named `load`, i.e. exit code `2` (JSON when `--json` is set).
-
-`<group> <verb> --help` prints the verb's usage and options on **stdout** and exits `0`
-(verified: `python3 -m apple_kit sim boot --help` → usage text, exit `0`). A group-level
-`apple <group> --help` (and a bare group name) prints the **group's own help** — its verbs
-and options, not the top-level group list — also exit `0`.
-
-On a non-macOS host the whole invocation may instead be forwarded over ssh to a Mac; the
-exit codes above then come from the remote run, and a missing/unreachable ssh transport is
-exit 2 with stderr text and no receipt. See [REMOTE.md](REMOTE.md).
-
-Exit-code summary: [EXIT-CODES.md](EXIT-CODES.md). Project file reference:
-[APPLE-TOML.md](APPLE-TOML.md).
+Treat receipts, logs and screenshots as [sensitive](../SECURITY.md).
+The implementation lives in [receipt.py](../src/apple_kit/receipt.py) and
+[cli.py](../src/apple_kit/cli.py).

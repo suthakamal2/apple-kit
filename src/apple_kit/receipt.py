@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -76,8 +77,13 @@ class Receipt:
     def evidence_dir(self) -> Path:
         if self._evidence is None:
             slug = self.command.replace(" ", "-").replace("/", "_")
-            self._evidence = EVIDENCE_ROOT / f"{datetime.now():%Y%m%d-%H%M%S}-{slug}"
-            self._evidence.mkdir(parents=True, exist_ok=True)
+            path = EVIDENCE_ROOT / f"{datetime.now():%Y%m%d-%H%M%S}-{slug}"
+            try:
+                path.mkdir(mode=0o700, parents=True)
+            except FileExistsError:
+                # Parallel workers must never share screenshots, logs or receipt.json.
+                path = Path(tempfile.mkdtemp(prefix=f"{path.name}-", dir=EVIDENCE_ROOT))
+            self._evidence = path
         return self._evidence
 
     def to_dict(self) -> dict:

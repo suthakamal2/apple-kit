@@ -15,16 +15,16 @@ USAGE = f"usage: {PROG} [--json] <group> <command> [options]"
 
 # group -> (module name under apple_kit, one-line help)
 GROUPS: dict[str, tuple[str, str]] = {
-    "init": ("scaffold", "scaffold a new app project (xcodegen, signing, CI)"),
+    "init": ("scaffold", "create a portable Swift package, tests and starter apple.toml"),
     "signing": ("signing", "inspect and repair signing: profiles, entitlements, teams"),
-    "swift": ("swift_gate", "gate Swift source: style, fundaments, warnings as errors"),
-    "exec": ("aqua", "run commands under the machine-execution governor"),
+    "swift": ("swift_gate", "check, build and test Swift packages"),
+    "exec": ("aqua", "run a command in the Mac GUI session"),
     "toolchain": ("toolchain", "select and verify Xcode/Swift toolchains"),
-    "sim": ("sim", "manage simulators: boot, reset, install, launch, test"),
+    "sim": ("sim", "manage simulators: boot, install, launch and inspect apps"),
     "device": ("device", "manage physical devices: install, deploy, log"),
     "mac": ("mac", "build, sign and deploy an iOS app natively on Apple silicon"),
-    "scenario": ("scenario", "drive scripted test scenarios on simulators and devices"),
-    "agent": ("agent", "agent-friendly verbs: machine-readable state and control"),
+    "scenario": ("scenario", "replay scripted simulator scenarios"),
+    "agent": ("agent", "drive a simulator using a model and optional UI assertion"),
     "host": ("governor", "inspect and tune host resource governance"),
 }
 
@@ -76,10 +76,14 @@ def _blocked_receipt(group: str) -> Receipt:
 def _emit(receipt: Receipt, as_json: bool) -> int:
     try:
         evidence = receipt.evidence_dir() / "receipt.json"
-        evidence.write_text(receipt.to_json(), encoding="utf-8")
         receipt.artefacts.append(str(evidence))
-    except OSError:
-        pass
+        try:
+            evidence.write_text(receipt.to_json(), encoding="utf-8")
+        except OSError:
+            receipt.artefacts.pop()
+            raise
+    except OSError as exc:
+        print(f"apple: could not save receipt: {exc}", file=sys.stderr)
     if as_json:
         print(receipt.to_json())
     else:
@@ -92,14 +96,9 @@ def _emit(receipt: Receipt, as_json: bool) -> int:
 
 
 def _split_json(argv: list[str]) -> tuple[list[str], bool]:
-    rest: list[str] = []
-    as_json = False
-    for arg in argv:
-        if arg == "--json":
-            as_json = True
-        else:
-            rest.append(arg)
-    return rest, as_json
+    end = argv.index("--") if "--" in argv else len(argv)
+    head = argv[:end]
+    return [arg for arg in head if arg != "--json"] + argv[end:], "--json" in head
 
 
 def main(argv: list[str] | None = None) -> int:

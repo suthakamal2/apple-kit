@@ -1,29 +1,33 @@
 # __MODULE__
 
-Native Apple-platform app (__PLATFORMS__). Built **Linux-first**: all logic lives in the
-Foundation-only `Core/` SwiftPM package and is unit-tested on Linux; the Mac-only Shell
-is added only when you need pixels or a device.
+Start with the `__MODULE__Core` Swift package. It contains app logic and tests.
+The generated `apple.toml` is a starting point for adding an Xcode target later.
 
-## Core (this is what you build on Linux)
+## Run the first test
 
-```bash
-swift build --package-path Core   # build
-swift test  --package-path Core   # unit tests
+From this directory with Swift 6 installed on Linux or macOS, run
+
+```sh
+swift test --package-path Core
 ```
 
-All logic goes in `Core/Sources/__MODULE__Core/`. Reach every Apple capability (UI, sensors,
-HealthKit, ARKit, RealityKit, …) through a **protocol** declared in the Core; provide a
-fake in `Core/Tests/__MODULE__CoreTests/` so it's testable here. The starter `TimeSource`/`Heartbeat`
-example shows the pattern — replace it with your domain.
+Open `Core/Tests/__MODULE__CoreTests/__MODULE__CoreTests.swift`. The test gives
+`Heartbeat` a fake clock and expects a tick at 42. Implement new behaviour in
+`Core/Sources/__MODULE__Core/__MODULE__Core.swift`. Keep UI and device APIs in
+the app target, with protocols like `TimeSource` connecting them to the package.
 
-## Shell (Mac only — add when you need it)
+## Add an iPhone app on a Mac
 
-The Shell is a thin Xcode target that conforms the Core's protocols to real frameworks and
-draws pixels. It is the **only** Mac-bound part. When you're ready:
+1. Create your app in `App/` with Xcode or XcodeGen. Use the scheme `__MODULE__`.
+2. Link the local Swift package at `../Core` from the app and import `__MODULE__Core`.
+3. Set `dir = "App"` in `apple.toml`. Check the project filename, scheme and bundle
+   ID. Use your own identifiers for distribution.
+4. Choose an available iPhone simulator with `xcrun simctl list devices available`.
+   Set `SIM_UDID` in your shell to its identifier before running these commands.
 
-1. Add `App/` with an xcodegen `project.yml` (scheme `__MODULE__`), then set `dir = "App"` and
-   `project` in `apple.toml` to point at it.
-2. Depend on `__MODULE__Core`; keep the Shell logic-free (a `View` is a projection of a Core view-model).
-3. Install and launch it on a simulator: `apple sim build-run --app __SLUG__`.
+```sh
+apple sim boot --sim "${SIM_UDID:?}"
+apple sim build-run --app __SLUG__ --sim "${SIM_UDID:?}"
+```
 
-Keep `swift test --package-path Core` green on every change — that's the gate.
+The apple-kit checkout includes a working example under `examples/tick/`.

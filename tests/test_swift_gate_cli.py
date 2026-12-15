@@ -243,10 +243,18 @@ def test_all_without_target_and_no_packages_is_blocked(repo, capsys):
     assert payload["stages"][0]["status"] == "blocked"
 
 
-def test_named_target_that_matches_never_reports_a_missing_package(repo, capsys):
+def test_named_target_that_matches_never_reports_a_missing_package(repo, capsys, monkeypatch):
     """A well-matched target keeps the plain gate path (no 'no SwiftPM package found')."""
-    make_package(repo, "WristCore", "import Foundation\n")
-    cli.main(["--json", "swift", "all", "apps/WristCore"])
+    pkg = make_package(repo, "WristCore", "import Foundation\n")
+    builds = []
+
+    def record_build(pkg_dir, mode, **kwargs):
+        builds.append((pkg_dir, mode))
+        return True, ""
+
+    monkeypatch.setattr(swift_gate, "run_native", record_build)
+    assert cli.main(["--json", "swift", "all", "--native", "apps/WristCore"]) == 0
+    assert builds == [(pkg, "test")]
     payload = json.loads(capsys.readouterr().out)
     detail = payload["stages"][0]["detail"]
     assert "no SwiftPM package found" not in detail
@@ -264,3 +272,34 @@ def test_bare_package_name_selects_by_directory_name(tmp_path, monkeypatch):
     selected, unmatched = sg.resolve_gate_packages(["Core", "Nope"])
     assert sorted(p.parent.name for p in selected) == ["one", "two"]
     assert unmatched == ["Nope"]
+
+
+def test_parent_gate_includes_a_failing_second_package(repo, capsys):
+    make_package(repo, "Alpha", "import Foundation\n")
+    make_package(repo, "Beta", "import UIKit\n")
+    assert cli.main(["--json", "swift", "check", "apps", "apps/Alpha"]) == 1
+    output = json.loads(capsys.readouterr().out)["context"]["stdout"]
+    assert "Beta" in output and "2 package(s)" in output
+
+
+def test_invalid_docker_cache_gives_blocked_receipt(repo, capsys):
+    make_package(repo, "Demo", "import Foundation\n")
+    cache = repo / "file"
+    cache.touch()
+    assert cli.main(["--json", "swift", "build", "--docker", "--cache-dir", str(cache)]) == 2
+    stage = json.loads(capsys.readouterr().out)["stages"][0]
+    assert stage["status"] == "blocked" and str(cache) in stage["detail"]
+
+
+def test_exact_package_does_not_select_nested_example(repo):
+    package = make_package(repo, "Alpha", "import Foundation\n")
+    nested = make_package(repo, "Alpha/Examples/Nested", "import Foundation\n")
+    assert swift_gate.select_packages(["apps/Alpha"]) == [package]
+    assert swift_gate.select_packages(["apps"]) == [nested, package]
+
+
+def test_static_check_does_not_claim_to_have_run_docker(repo, capsys):
+    make_package(repo, "Demo", "import Foundation\n")
+    assert cli.main(["--json", "swift", "check", "apps/Demo", "--docker"]) == 0
+    output = json.loads(capsys.readouterr().out)["context"]["stdout"]
+    assert "static checks" in output and "docker" not in output

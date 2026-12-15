@@ -1,74 +1,85 @@
-# Working with receipts
+# Read a receipt
 
-Every apple-kit return value is a receipt. This file is the agent-facing summary; the full
-contract lives in [`CONTRACT.md`](../../../docs/CONTRACT.md).
+Capture stdout, stderr and the process status separately. Put `--json` on the
+apple-kit side of any `--` separator, for example `apple exec --json -- pwd`.
+Even a non-zero exit can carry a useful receipt.
 
-## Always run with `--json`
+## A local check in Python
 
-```sh
-apple sim boot --json
+This example verifies the bundled template without creating a project or
+contacting a Mac. It prints only stage names and statuses. Keep the captured
+output private when [diagnosing failures](troubleshooting.md).
+
+```python
+import json
+import os
+import subprocess
+
+run = subprocess.run(
+    ["apple", "init", "list-templates", "--json"],
+    env={**os.environ, "KIT_APPLE_REMOTE": "0"},
+    capture_output=True, text=True, check=False,
+)
+try:
+    receipt = json.loads(run.stdout)
+except ValueError:
+    raise SystemExit(f"No JSON receipt (exit {run.returncode}). Inspect stderr locally.")
+
+if (not isinstance(receipt, dict)
+        or receipt.get("command") != "init list-templates"
+        or receipt.get("exit_code") != run.returncode
+        or not isinstance(receipt.get("stages"), list)):
+    raise SystemExit("Unexpected receipt or mismatched exit code")
+
+for stage in receipt["stages"]:
+    print(stage["name"], stage["status"])
+if run.returncode != 0:
+    raise SystemExit(run.returncode)
+if receipt.get("ok") is not True or not any(
+    s["name"] == "scaffold" and s["status"] == "passed"
+    and "core-shell" in s["data"].get("templates", [])
+    for s in receipt["stages"]
+):
+    raise SystemExit("No evidence of the core-shell template")
 ```
 
-`--json` may appear anywhere in the command line; when present, stdout carries exactly one
-indented JSON object — the receipt — and nothing else. The exit code still tells you 0/1/2.
+For other commands, replace the command name and success check together.
+For example, on `sim build-run` check `context.udid`, `context.bundle` and a
+passed `verify` stage. For `scenario run`, look for the expected assertion
+stages. Confirm the expected artefact exists when the request is for a file.
 
-## Reading the receipt
+## Decide what happened
 
-```json
-{
-  "command": "sim launch",
-  "ok": false,
-  "exit_code": 2,
-  "stages": [
-    { "name": "launch", "status": "passed", "detail": "com.example.demo",
-      "duration_s": 0.0, "log_path": null, "data": {} },
-    { "name": "verify", "status": "blocked", "detail": "simulator is not booted",
-      "duration_s": 0.0, "log_path": null, "data": {} }
-  ],
-  "context": { "sim": "Demo iPhone" },
-  "artefacts": [
-    "/Users/you/Library/Logs/apple-kit/20261215-090500-sim-launch/receipt.json"
-  ],
-  "evidence_dir": "/Users/you/Library/Logs/apple-kit/20261215-090500-sim-launch"
-}
-```
-
-Field notes for agents:
-
-- `ok` / `exit_code`: the receipt's verdict. `ok` is true only when all stages
-  `passed`/`skipped` and at least one passed.
-- `stages[]`: read them in order. A verb that hits a failure typically marks later stages
-  `skipped`; the first non-passed stage is the real problem.
-- `context`: verb-level extras (selectors used, captured `stdout`, target names).
-- `artefacts`: files written this run — screenshots, logs, `receipt.json`. Quote these paths.
-- `evidence_dir`: present once the receipt (and artefacts) were flushed to disk; it is
-  omitted when nothing was written. The same directory contains the artefacts.
-
-## Status semantics and what to do
-
-| status | meaning | agent action |
+| Exit | With a receipt | Next step |
 |---|---|---|
-| `passed` | stage completed | continue reading |
-| `failed` | an exception; the work did not happen | read `detail`, change something, do not blind-retry |
-| `blocked` | environment precondition unmet (locked phone, missing Xcode/tooling, no GUI session, low disk, busy lock) | fix the named precondition, then re-run; a plain retry without a fix will block again |
-| `skipped` | stage skipped because an earlier stage failed/blocked | not itself a problem |
+| 0 | `ok` is true. At least one stage passed and all others passed or were skipped. | Check that all required work actually ran. |
+| 1 | A stage failed, or no stage passed and none was blocked. A failure takes precedence over a block. | Inspect failures and any partial changes. |
+| 2 | One or more stages were blocked and none failed. | Resolve the named prerequisite or invalid input. |
 
-## Exit codes
+Without a receipt, help, bare group usage, version output and the Mac info probe
+can exit 0 as text. Argument errors and many SSH failures exit 2. Other remote
+or runtime errors can return other codes. Missing, malformed or inconsistent
+output cannot establish that work succeeded or that nothing changed.
 
-| exit | agent action |
-|---|---|
-| `0` | proceed |
-| `1` | the request failed: inspect the failed stage, adjust, retry only after a change |
-| `2` | blocked, or the command line/usage was wrong: a usage error prints to **stderr** with no receipt at all; a blocked receipt has a `blocked` stage |
+Read every stage's `name`, `status`, `detail`, `duration_s`, optional `log_path`
+and verb-specific `data`. A skipped stage can be intentional, as with
+`device deploy --no-launch`. A scenario's `run` stage may summarise a later
+step, so inspect that step too. A failed receipt can follow a successful
+install. Check the existing state before repeating a write.
 
-A group that exists in the registry but ships no module in this build also returns exit 2,
-with a single `load` stage blocked (`group '…' is not available in this build`). Treat that
-as "feature not installed here", not as an argument error.
+## Preserve evidence
 
-## Hygiene
-
-- Never print or log receipt `data` entries that name credential material; current receipts
-  store environment-variable names only (e.g. `env_keys`), and issuer ids are redacted as
-  `<redacted>` — keep it that way when you quote receipts.
-- Evidence paths are stable per run (`~/Library/Logs/apple-kit/<timestamp>-<command>`); cite
-  them rather than re-running commands.
+- `context` carries verb-specific results. For example, `sim ui` returns
+  `context.ui` and `swift discover` returns text in `context.stdout`.
+- `artefacts` can include directories and paths relative to the working
+  directory on the execution host. Use the actual paths in the receipt.
+- The CLI attempts to save `receipt.json` under `~/Library/Logs/apple-kit/`.
+  A directory in `evidence_dir` alone does not prove the file was written.
+  Preserve stdout with the job result. Avoid constructing paths from timestamps.
+- When forwarding with `--pull DIR --json`, inspect `pulled` for the mapping
+  from remote paths to local files. Only eligible regular files from the Mac's
+  apple-kit log and cache roots can transfer. A successful command can have a
+  missing download. Check stderr and verify each required local file.
+- Treat the entire receipt, logs and media as sensitive. Command arguments,
+  key IDs, key paths, device details and user-visible content can appear.
+  Share only the minimum redacted evidence needed to explain the result.

@@ -157,14 +157,8 @@ def _app_id_matches(app_id: str, team: str, bundle: str) -> bool:
     pattern = app_id[len(prefix):]
     if not pattern.endswith("*"):
         return False
-    literal = pattern[:-1]
-    # `<team>.<prefix>*` covers every bundle starting with `<prefix>`; macOS moreover treats a
-    # trailing `.*` as "." followed by the wildcard, so `<team>.com.example.*` covers
-    # `com.example.demo` — match on the literal prefix with a separating dot stripped.
-    if literal.endswith("."):
-        literal = literal[:-1]
-    # `<team>.<prefix>*` (the lone `*` matches the separator dot too)
-    return bundle.startswith(literal)
+    # Only the asterisk is variable. A dot immediately before it is literal.
+    return bundle.startswith(pattern[:-1])
 
 
 def _entitlement_findings(entitlements: dict, audit: SigningAudit) -> list[Finding]:
@@ -335,7 +329,7 @@ def verify_app(app_path, project: Project, slug: str | None = None, *, runner=No
     """Audit ``app_path`` (a built ``.app``) against the app's ``signing_audit``; returns a Receipt.
 
     The app is ``project.app(project, slug)``; with no slug it is the app whose bundle id
-    matches the ``.app`` directory name, so ``Demo.app`` resolves ``bundle = "com.example.demo"``.
+    matches the ``.app`` directory name, so ``com.example.demo.app`` resolves ``bundle = "com.example.demo"``.
     """
     receipt = Receipt(command=f"signing verify {slug}" if slug else "signing verify")
     receipt.context["app"] = str(app_path)

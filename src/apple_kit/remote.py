@@ -1,6 +1,6 @@
 """Forward ``python -m apple_kit`` from a non-Darwin host (remote host, cloud containers) to the Mac.
 
-Every ``apple_kit`` verb needs ``launchctl`` and the Aqua GUI session, so on Linux the same argv is re-run on
+By default, verbs invoked on Linux (including portable commands) run on
 the Mac. Arguments are quoted with ``shlex`` so they reach the Mac byte-for-byte. Stdlib only.
 
 Transport: ssh, wherever an ``ssh`` binary exists. A missing binary is one clean error line (exit 2).
@@ -412,7 +412,7 @@ def _summary(receipt: dict, pulled: dict[str, str]) -> str:
 def _forward_pull(opts: dict[str, Any], forwarded: list[str], want_json: bool, runner: Callable[..., Any],
                   stdin_bytes_for: Callable[[list[Path]], bytes] | None = None) -> int:
     host = opts["host"]
-    argv = forwarded if want_json else [*forwarded, "--json"]
+    argv = forwarded if want_json else ["--json", *forwarded]
     cmd, kwargs = _prepare_forward(opts, argv, stdin_bytes_for)
     # Tar uploads must remain bytes; decode captured stdout afterwards in that case.
     res = runner(_ssh_argv(host, cmd), stdout=subprocess.PIPE, text="input" not in kwargs, **kwargs)
@@ -501,7 +501,8 @@ def forward(argv: list[str], *, env: Mapping[str, str] = os.environ, runner: Cal
         if opts["info"]:
             return _mac_info(opts, runner)
         if opts["pull"]:
-            return _forward_pull(opts, forwarded, "--json" in forwarded, runner, stdin_bytes_for)
+            head = forwarded[:forwarded.index("--")] if "--" in forwarded else forwarded
+            return _forward_pull(opts, forwarded, "--json" in head, runner, stdin_bytes_for)
         return _forward_stream(opts, forwarded, runner, stdin_bytes_for)
     except RemoteError as e:
         print(str(e), file=sys.stderr)

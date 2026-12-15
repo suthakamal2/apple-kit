@@ -237,21 +237,16 @@ def resolve_gate_packages(args_paths: list[str]) -> tuple[list[Path], list[str]]
     for raw in args_paths:
         cand = Path(raw)
         target = (cand if cand.is_absolute() else REPO_ROOT / cand).resolve()
-        match = None
-        for pkg in pkgs:
-            if pkg == target or pkg in target.parents or target in pkg.parents:
-                match = pkg
-                break
-        if match is not None:
-            if match not in selected:
-                selected.append(match)
-            continue
-        # A bare name (`apple swift all Core`) also selects every package directory of that
-        # name under apps/, so the target an `apple init` scaffold prints works from the root.
-        named = [pkg for pkg in pkgs if pkg.name == raw] if len(cand.parts) == 1 else []
-        if not named:
+        matches = [target] if target in pkgs else [pkg for pkg in pkgs if target in pkg.parents]
+        if not matches:
+            # A source file belongs to the nearest enclosing package.
+            matches = sorted((pkg for pkg in pkgs if pkg in target.parents),
+                             key=lambda pkg: len(pkg.parts), reverse=True)[:1]
+        if not matches and len(cand.parts) == 1:
+            matches = [pkg for pkg in pkgs if pkg.name == raw]
+        if not matches:
             unmatched.append(raw)
-        for pkg in named:
+        for pkg in matches:
             if pkg not in selected:
                 selected.append(pkg)
     return selected, unmatched
@@ -1300,6 +1295,10 @@ def build_docker_argv(
     return cmd
 
 
+class CacheUnavailable(RuntimeError):
+    """The host cannot create the requested Docker build cache."""
+
+
 def _resolve_docker_cache_and_scratch(
     resolved_pkg: Path,
     cache_dir: Path | None,
@@ -1311,7 +1310,7 @@ def _resolve_docker_cache_and_scratch(
         try:
             resolved_cache.mkdir(parents=True, exist_ok=True)
         except OSError as err:
-            raise RuntimeError(
+            raise CacheUnavailable(
                 f"Failed to create cache directory '{resolved_cache}': {err}"
             ) from err
         return resolved_cache, None, None
@@ -1326,7 +1325,7 @@ def _resolve_docker_cache_and_scratch(
     try:
         resolved_cache.mkdir(parents=True, exist_ok=True)
     except OSError as err:
-        raise RuntimeError(f"Failed to create cache directory '{resolved_cache}': {err}") from err
+        raise CacheUnavailable(f"Failed to create cache directory '{resolved_cache}': {err}") from err
     return resolved_cache, None, None
 
 
@@ -2031,7 +2030,9 @@ def _run_gate(args, do_check: bool, do_build: bool, do_test: bool) -> int:
     for pkg in pkgs:
         entry: dict = {"path": rel(pkg), "name": pkg.name}
         if not quiet:
-            mode_via = "native swift" if native else f"docker {image}"
+            mode_via = "static checks"
+            if do_build or do_test:
+                mode_via = "native swift" if native else f"docker {image}"
             print(f"\n=== {rel(pkg)} ({mode_via}) ===")
         pkg_cache = _resolve_pkg_cache(pkg, len(pkgs), cache_dir_arg)
         overall_ok &= _run_package_steps(
@@ -2228,6 +2229,10 @@ def _handler_for(verb: str, fn) -> Any:
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = fn(ns)
+        except CacheUnavailable as exc:
+            receipt.context["stdout"] = out.getvalue() + err.getvalue()
+            receipt.add(verb, "blocked", str(exc))
+            return receipt
         except FileNotFoundError as exc:
             output = out.getvalue() + err.getvalue()
             receipt.context["stdout"] = output

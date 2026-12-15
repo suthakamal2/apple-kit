@@ -1,34 +1,52 @@
 ---
 name: apple-dev
-description: Drive the apple-kit CLI to build, sign, install, deploy and test Apple apps from an AI coding agent. Use it when the agent needs to scaffold a new app's core SwiftPM package, boot or drive an iOS simulator, install/launch/screenshot an app, run deterministic UI scenarios, do unattended goal-driven simulator testing, build/test/gate portable Swift packages on Linux (docker or native swift), typecheck Swift, deploy to a physical device, inspect or repair App Store Connect signing profiles and entitlements, or run any macOS/iOS tooling through a receipt-based, machine-readable command line instead of calling simctl/xcodebuild directly — including from a non-macOS host, where apple-kit forwards commands over ssh to a Mac.
+description: Use apple-kit to scaffold and check SwiftPM packages, build or test Apple apps on a Mac, drive simulators, inspect signing, or deploy to an authorised device. Use for the apple CLI, apple.toml projects, remote Mac execution and JSON receipts.
 ---
 
-# apple-dev — driving the apple-kit CLI
+# Drive apple-kit
 
-apple-kit is a stdlib-only CLI (`apple <group> <verb>`) that builds, signs, deploys and
-tests Apple apps. It executes Apple tooling on macOS, and every verb handler reports
-through a JSON **receipt** (stages, artefacts, exit codes), so an agent can run it from any
-host that can reach the Mac and parse stdout. (Command-line errors and `--help` print to
-stderr/stdout with no receipt; an uncaught traceback would be a bug.)
+## Choose the host first
 
-The three rules that keep an agent out of trouble:
+On non-macOS hosts, `apple` forwards work over SSH by default, **including
+`init` and `swift`**. Set `KIT_APPLE_REMOTE=0` for local work. Omit `--mac-host`
+and `--mac-info` when staying local. Either flag forces SSH even with forwarding
+disabled. Plain help and version queries stay local.
 
-1. **Always pass `--json`** (put it at the end of the command). The receipt JSON on stdout
-   is the only trustworthy report; prose output is for humans.
-2. **Read the receipt, then decide.** Stage statuses (`passed`/`failed`/`blocked`/`skipped`)
-   and `artefacts` paths tell you what happened; the process exit code (`0` ok, `1` failed,
-   `2` blocked) tells you how to react.
-3. **Exit code `2` means the environment or the command line was blocked** — do not retry
-   blindly. Fix the precondition the `blocked` stage names, or fix the arguments. Verb help
-   is not a blocked case: `apple <group> <verb> --help` prints the verb's usage on stdout
-   and exits `0` (group-level `apple <group> --help` prints the top-level usage, also `0`).
+Start with a local check that needs only Python 3.11+ and an installed CLI.
 
-You can drive apple-kit from a Linux box too: without `KIT_APPLE_REMOTE=0`, non-help
-invocations are forwarded over ssh to a Mac (see
-[commands.md](references/commands.md) and [`docs/REMOTE.md`](docs/REMOTE.md)).
+```sh
+apple --version
+apple --help
+apple sim --help
+apple sim build-run --help
+KIT_APPLE_REMOTE=0 apple init list-templates --json
+```
 
-References:
+Expect a passed `scaffold` stage listing `core-shell` in `data.templates`.
+From an apple-kit source checkout, use `PYTHONPATH=src python3 -m apple_kit`
+in place of `apple` if the command is missing. The skill itself installs no tools.
 
-- [commands.md](references/commands.md) — how to discover and run commands safely, full group/verb inventory
-- [receipts.md](references/receipts.md) — the receipt JSON contract, `--json`, evidence paths
-- [troubleshooting.md](references/troubleshooting.md) — the failure modes you will meet and what to do
+## Choose the smallest operation that proves the result
+
+| Goal | Start here |
+|---|---|
+| New project or portable Swift change | [Create and check a Core package](references/commands.md#portable-swift). A scaffold has no launchable Xcode target. |
+| Mac build or simulator test | [Check the execution host](references/commands.md#mac-host) and [select the app and simulator](references/commands.md#simulator). |
+| Verify a screen | [Run an assertion](references/commands.md#ui-tests). A running process or a screenshot alone cannot prove UI behaviour. |
+| Install, sign or drive a real app | [Check the destination and side effects](references/commands.md#devices-signing-and-mac-apps) before acting. |
+
+Keep the operation within the authorised scope. Pin the intended host, project,
+app and device. Do not infer permission to erase data, change a signing account,
+install background services or send UI content to a model from a request to
+diagnose a failure. Review code, build scripts and scenarios before executing them.
+
+## Check the result
+
+1. Pass `--json` to work commands, before any `--` separator. Capture stdout,
+   stderr and the process exit code separately.
+2. Check the [receipt](references/receipts.md) for the expected target and the
+   stages that prove the user's goal. Some optional steps can be skipped on success.
+3. On failure, [diagnose the specific stage or transport error](references/troubleshooting.md)
+   before retrying. Earlier steps may already have changed state.
+4. Report the result, what remains unverified and the relevant evidence paths.
+   Keep raw logs, identifiers, credentials, UI trees and screenshots private.

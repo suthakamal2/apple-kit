@@ -262,7 +262,7 @@ def test_audit_profile_application_identifier_team_mismatch():
     (f"{TEAM}.{BUNDLE}", True),
     (f"{TEAM}.*", True),
     (f"{TEAM}.com.example.*", True),
-    (f"{TEAM}.com.example.demo.*", True),
+    (f"{TEAM}.com.example.demo.*", False),
     (f"{TEAM}.com.other.*", False),
     (f"{TEAM}.com.example.other", False),
     (f"{TEAM}.com.example.*.demo", False),
@@ -522,3 +522,10 @@ def test_verify_app_receipt_is_json_serialisable(project, tmp_path):
     # never the profile body itself, only paths and findings
     blob = receipt.to_json()
     assert "CreationDate" not in blob and "ExpirationDate" not in blob
+
+
+def test_wildcard_keeps_literal_separator():
+    profile = make_profile(Entitlements={"application-identifier": f"{TEAM}.com.example.*",
+                                         "com.apple.developer.healthkit": True})
+    found = vs.audit_profile(profile, full_audit(), "com.exampleother.demo", now=NOW)
+    assert "app-id-mismatch" in codes(found)

@@ -1,0 +1,12 @@
+{
+  "name": "Record a tick",
+  "app": "com.example.tick",
+  "steps": [
+    {
+      "action": "launch",
+      "assert": [{"kind": "ui_contains", "label": "Ready"}]
+    },
+    {"action": "tap", "id": "tick"}
+  ],
+  "assert": [{"kind": "ui_contains", "label": "Tick recorded"}]
+}
