@@ -1,25 +1,43 @@
 # apple-kit
 
-Build and test Apple apps from a terminal or a coding agent. Start with a Swift
-package on Linux or macOS. Add a SwiftUI app on a Mac, run it on a simulator,
-then check what changed on screen.
+**Build and test your app’s Swift core on Linux. Use a Mac when you need Xcode.**
 
-The `apple` CLI reports each command’s exit code and named steps in a JSON report called a
-**receipt**. An agent can tell you whether a build failed, a simulator was
-unavailable, or the app launched and then crashed. You can run the same commands
-yourself, without a model account.
+Put your app’s rules, calculations and state in a portable Swift package.
+You and your coding agents can compile and test every change to that package
+on Linux, even if you all share one Mac. When you need Apple’s SDKs, the
+same `apple` CLI can run Xcode on the Mac over SSH.
 
-**Start here** · [Try the CLI](#try-the-cli) · [Run the Tick iPhone app](examples/tick/) ·
-[Connect an existing app](docs/APPLE-TOML.md) · [Give an agent the skill](skills/apple-dev/SKILL.md)
+![Linux builds and tests the Swift core. A Mac builds and signs the app and runs simulator tests.](docs/workflow.svg)
+
+[Try the CLI](#try-the-cli) · [Run the iPhone example](examples/tick/) ·
+[Connect a Mac](docs/REMOTE.md) · [Give an agent the skill](skills/apple-dev/SKILL.md)
+
+## One feature, two tests
+
+In [Tick](examples/tick/), tapping a button records the time. The Swift code
+that records a tick takes a clock as an argument.
+
+- **On Linux**, a test supplies a clock that always returns `42`. The test
+  checks the exact time recorded, with no delays or simulator.
+- **On a Mac**, [SwiftUI](examples/tick/App/Sources/TickApp.swift) passes the
+  real clock to the same function. A [simulator test](examples/tick/scenario.json)
+  taps **Tick** and checks that **Ready** becomes **Tick recorded**.
+
+Imagine a running app. You could test pace calculations and pause behaviour
+on Linux, keeping HealthKit and SwiftUI in the app target. Changing how you
+round a split time would take a unit test instead of an Xcode build.
 
 ## Try the CLI
 
-You need Git, Python 3.11 or newer and a POSIX shell. The CLI uses only the Python
-standard library at runtime. Clone this repository using the URL in GitHub’s **Code** menu.
-Run the following in one shell from the parent of the checkout.
+You’ll need Git, Python 3.11 or newer and a POSIX shell. The CLI uses only
+the Python standard library at runtime. Start in the cloned `apple-kit`
+directory and keep the same shell open.
+
+**On Linux, apple-kit forwards commands to a Mac over SSH by default.** Set
+`KIT_APPLE_REMOTE=0` to keep the following steps on this machine.
 
 ```sh
-cd apple-kit
+export KIT_APPLE_REMOTE=0
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
@@ -27,16 +45,14 @@ apple --version
 ```
 
 For a persistent installation, run `uv tool install .` or `pipx install .` from
-the checkout. The examples use the checkout for sample files too.
+the checkout. Keep the checkout for the example files.
 
 ### Create a package and check it
 
-No Mac, Swift installation, Docker or signing credentials needed for this step.
-**On Linux, apple-kit forwards work to a Mac by default.** The export below
-keeps these commands local.
+This step needs only Python. It checks the source and package structure
+without compiling Swift.
 
 ```sh
-export KIT_APPLE_REMOTE=0
 work=$(mktemp -d)
 cd "$work"
 apple init core hello-wrist --platforms ios,watchos
@@ -44,8 +60,9 @@ apple swift discover
 apple swift check apps/hello-wrist/Core --json
 ```
 
-Look for `apps/hello-wrist/Core` in discovery and `"ok": true` with a passed
-`check` stage in the receipt. Open the generated files to see the split.
+Discovery should list `apps/hello-wrist/Core`. The check prints a JSON report
+called a [receipt](docs/CONTRACT.md). Look for `"ok": true` and a passed
+`check` stage.
 
 | File under `apps/hello-wrist/` | What to change |
 |---|---|
@@ -73,14 +90,30 @@ change the test's expected time from `42` to `43` and rerun. The test should
 fail with exit 1. Restore the expectation and rerun to get a passing receipt.
 [How package selection, checks and toolchains work](docs/SWIFT-GATE.md)
 
-### Put a button on screen
+### When you need the Mac
 
-[Tick](examples/tick/) is a complete example for an iPhone simulator. It connects
-the generated library to a real clock, adds a SwiftUI button and checks that a tap
-changes **Ready** to **Tick recorded**. It uses a separate working directory.
-No physical device, App Store Connect key or model is required.
+Use [Tick](examples/tick/) to connect a generated package to a SwiftUI
+button, build with Xcode and test a tap. The example runs on a simulator without a physical
+device, App Store Connect key or model account. For your own app, start with
+[the project configuration](docs/APPLE-TOML.md).
+
+To run these next two commands from Linux, you’ll need a Mac with Xcode
+and [SSH configured](docs/REMOTE.md). Replace `lab-mac` with your SSH alias.
+Only these commands run remotely. The rest of your shell stays in local mode.
+
+```sh
+apple --mac-host lab-mac --mac-info
+apple --mac-host lab-mac toolchain doctor --json
+```
+
+**The Mac builds its own checkout.** Sync your changes separately and compare
+the reported Git revision and dirty-file count before trusting a build.
 
 ## Driving apple-kit from an agent
+
+A receipt gives your agent an exit code and the result of each stage. It
+can tell a failed build from an unavailable simulator and show you which
+checks ran. You can run the same commands by hand.
 
 Point your agent at [skills/apple-dev/SKILL.md](skills/apple-dev/SKILL.md).
 If it supports local skills, copy the whole `skills/apple-dev/` directory into
@@ -126,9 +159,8 @@ cover each group.
 
 ## Before using a shared Mac
 
-[SSH forwarding](docs/REMOTE.md) runs in the Mac's working tree. It does **not**
-sync your local edits. Verify the checkout before trusting a build.
 `--mac-host` and `--mac-info` explicitly request SSH even with `KIT_APPLE_REMOTE=0`.
+Check [what the forwarder sends](docs/REMOTE.md) before using a private project.
 
 Treat projects, scenarios and commands as trusted code. Booting a simulator can
 shut down other idle simulators. Receipts, logs and screenshots can contain

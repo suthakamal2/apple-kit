@@ -119,11 +119,14 @@ through, and the process exit code is the remote receipt's exit code. With `--pu
 
 ## Special case: `toolchain typecheck`
 
-Plain forwarding would typecheck files that only exist on the calling host. For
-`toolchain typecheck` the forwarder instead: validates the file arguments (relative paths,
-no `..`, regular files, at most 5 MiB in total), tars them onto stdin, and rebuilds the
-command around a temporary directory on the Mac. `--dirty` additionally uploads locally
-modified/untracked Swift and manifest files under `apps/` or `clients/`. With `--app`, the
-uploaded files are applied to a temporary copy of the app tree.
+For `toolchain typecheck`, the forwarder sends the specified local files to a
+temporary directory on the Mac. Use relative paths without `..`. The files
+must be regular files totalling at most 5 MiB.
+
+With `--app`, the Mac applies uploads to a temporary copy of the app tree.
+Only in this mode does `--dirty` add locally modified or untracked Swift and
+manifest files under `apps/` or `clients/` to the upload. This does not update
+the checkout used by later builds.
+
 Review modified and untracked files before sending them. Command arguments
 are sent to the Mac and may appear in logs.

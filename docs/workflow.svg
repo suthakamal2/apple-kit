@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 158" width="760" height="158" role="img" aria-labelledby="title desc">
+  <title id="title">Where apple-kit runs</title>
+  <desc id="desc">Build and test the Swift package on Linux. Use a Mac for the app build, simulator and signing.</desc>
+  <style>
+    svg { color: #1f5d74 }
+    .paper { fill: #f0f6f6 }
+    .ink { fill: #162f3a }
+    .detail { fill: #365864 }
+    .stroke { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .line { stroke: #7ea4ac; stroke-width: 2 }
+    .pass { fill: #13775e }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #8bc9da }
+      .paper { fill: #14272f }
+      .ink { fill: #ecf6fa }
+      .detail { fill: #bdd6de }
+      .pass { fill: #247d68 }
+    }
+  </style>
+  <rect class="paper" width="760" height="158" rx="14"/>
+  <g class="stroke">
+    <rect x="36" y="46" width="86" height="64" rx="8"/>
+    <path d="M36 62h86M46 54h1m7 0h1m7 0h1M52 76l8 7-8 7m16 0h11"/>
+    <path class="line" d="M333 79h70m-10-9 10 9-10 9"/>
+    <g transform="translate(-54 0)">
+      <rect x="495" y="31" width="53" height="96" rx="11"/>
+      <path d="M514 39h15m-17 80h19"/>
+      <path d="M514 65h15m-20 9h25" class="line"/>
+      <rect x="509" y="86" width="25" height="9" rx="4.5" fill="currentColor" stroke="none"/>
+    </g>
+  </g>
+  <circle cx="113" cy="104" r="20" class="paper"/>
+  <circle cx="113" cy="104" r="16" class="pass"/>
+  <path d="M106 104l5 5 9-10" class="stroke" style="stroke:white;stroke-width:3"/>
+  <g class="ink" font-size="32" font-weight="650">
+    <text x="149" y="53">Linux</text>
+    <text x="514" y="53">Mac</text>
+  </g>
+  <g class="detail" font-size="25">
+    <text x="149" y="90">Swift package</text>
+    <text x="149" y="121">Unit tests</text>
+    <text x="514" y="90">Xcode builds</text>
+    <text x="514" y="121">Simulator &amp; signing</text>
+  </g>
+</svg>
