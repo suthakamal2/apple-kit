@@ -97,3 +97,36 @@ This tests scaffold generation and static checks without Xcode. For a Mac
 integration change, follow the [Tick walkthrough](examples/tick/) on a disposable
 simulator and check the UI assertion too. Keep the [agent skill](skills/apple-dev/)
 and [receipt contract](docs/CONTRACT.md) in sync with command behaviour.
+
+## Prepare release files
+
+Build from a reviewed commit in a clean directory. An ordinary source archive
+can contain the build account’s username and group in its tar headers, even
+when no file mentions them. The following uses Git, uv and GNU tar on Linux.
+It keeps the original build separate and writes the files for review under
+`$work/release`.
+
+```sh
+set -eu
+work=$(mktemp -d)
+mkdir "$work/source" "$work/unpack" "$work/release"
+git archive HEAD | tar -xf - -C "$work/source"
+(
+  cd "$work/source"
+  uv build --out-dir "$work/build"
+)
+cp "$work/build/"*.whl "$work/release/"
+for archive in "$work/build/"*.tar.gz; do
+  name=$(basename "$archive")
+  tar -xzf "$archive" -C "$work/unpack"
+  tar -C "$work/unpack" --sort=name --format=posix \
+    --pax-option=delete=atime,delete=ctime --numeric-owner --owner=0 --group=0 \
+    --mode='u+rwX,go+rX,go-w' -czf "$work/release/$name" "${name%.tar.gz}"
+  tar -tvzf "$work/release/$name" | sed -n '1,10p'
+done
+```
+
+Check for `0/0` ownership and the expected package directory. Inspect both
+archives for private identifiers. Install the wheel in a fresh environment,
+try the README walkthrough outside the source tree and run the tests from
+the extracted source distribution. Record the exact commit and checksums.

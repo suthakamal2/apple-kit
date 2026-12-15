@@ -204,7 +204,17 @@ apple device deploy --app demo --device "${DEVICE_ID:?}" --no-bridge --json
 
 `--no-bridge` avoids starting a network bridge. `--no-launch` still installs
 the app and skips launch and verification. OTA deployment is unavailable.
-Use the same selector for `launch`, `logs` and `crashlogs`. Keep device logs private.
+Use the same selector for `launch`, `logs` and `crashlogs`. A started
+bridge can remain active after the command finishes.
+
+```sh
+apple device logs --app demo --device "${DEVICE_ID:?}" --no-bridge --log-name app.log --tail 0 --json
+```
+
+This copies the app’s complete `Documents/app.log` into evidence and omits
+its text from the receipt. Without `--tail 0` the default is 20 lines. Only
+add `--include-capture` if the user wants `Documents/last_capture.jpg` too.
+Keep both files private.
 
 ### Signing
 

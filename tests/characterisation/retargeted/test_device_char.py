@@ -141,7 +141,7 @@ class FakeCtl:
 
 def ns(**kw):
     base = dict(app="kit-ar", device="s17", no_launch=False, ota=False, ref=None, reason=None,
-                tail=20, limit=3, no_lock_probe=False, no_bridge=False, build_only=False)
+                tail=20, log_name="app.log", include_capture=False, limit=3, no_lock_probe=False, no_bridge=False, build_only=False)
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -1437,24 +1437,24 @@ def test_cmd_logs_full_flow(tmp_path, monkeypatch):
 
     def copy(dev, domain, ident, source, dest, timeout=120):
         calls.append((domain, ident, source, dest))
-        if source != "Documents/kmg-trace.log":
+        if source != "Documents/app.log":
             return False, "ERROR: file not found"
         dest.write_text("l1\nl2\nl3\n")
         return True, ""
 
     monkeypatch.setattr(device, "_devicectl", FakeCtl())
     monkeypatch.setattr(device, "_copy_from", copy)
-    r = device.cmd_logs(ns(app="kit-ar", tail=2))
+    r = device.cmd_logs(ns(app="kit-ar", tail=2, include_capture=True))
     pull = r.stages[-1]
     assert pull.name == "pull" and pull.status == "passed"
     assert pull.data["tail"] == ["l2", "l3"]
     assert pull.data["missing"] == {"last_capture.jpg": "ERROR: file not found"}
-    assert pull.detail == "kmg-trace.log 3 lines"
-    assert len(r.artefacts) == 1 and r.artefacts[0].endswith("kmg-trace.log")
+    assert pull.detail == "app.log 3 lines"
+    assert len(r.artefacts) == 1 and r.artefacts[0].endswith("app.log")
     domains, idents, sources, dests = zip(*calls)
     assert domains == ("appDataContainer", "appDataContainer")
     assert idents == ("com.example.demo", "com.example.demo")
-    assert dests[0].name == "kmg-trace.log" and dests[1].name == "last_capture.jpg"
+    assert dests[0].name == "app.log" and dests[1].name == "last_capture.jpg"
 
 
 def test_cmd_logs_appends_jpg_marker_when_both_pulled(tmp_path, monkeypatch):
@@ -1464,8 +1464,8 @@ def test_cmd_logs_appends_jpg_marker_when_both_pulled(tmp_path, monkeypatch):
 
     monkeypatch.setattr(device, "_devicectl", FakeCtl())
     monkeypatch.setattr(device, "_copy_from", both)
-    r = device.cmd_logs(ns(app="kit-ar"))
-    assert r.stages[-1].detail == "kmg-trace.log 2 lines + last_capture.jpg"
+    r = device.cmd_logs(ns(app="kit-ar", include_capture=True))
+    assert r.stages[-1].detail == "app.log 2 lines + last_capture.jpg"
     assert len(r.artefacts) == 2
 
 
@@ -1480,8 +1480,7 @@ def test_cmd_logs_tail_oversized_reads_all_lines(tmp_path, monkeypatch):
     assert r.stages[-1].data["tail"] == ["x"]
 
 
-def test_cmd_logs_tail_zero_returns_hook_of_everything(tmp_path, monkeypatch):
-    # quirk: lines[-0:] == the whole list
+def test_cmd_logs_tail_zero_keeps_content_out_of_receipt(tmp_path, monkeypatch):
     def pull(dev, domain, ident, source, dest, timeout=120):
         dest.write_text("a\nb\nc")
         return True, ""
@@ -1489,7 +1488,8 @@ def test_cmd_logs_tail_zero_returns_hook_of_everything(tmp_path, monkeypatch):
     monkeypatch.setattr(device, "_devicectl", FakeCtl())
     monkeypatch.setattr(device, "_copy_from", pull)
     r = device.cmd_logs(ns(app="kit-ar", tail=0))
-    assert r.stages[-1].data["tail"] == ["a", "b", "c"]
+    assert r.stages[-1].data["tail"] == []
+    assert Path(r.artefacts[0]).read_text() == "a\nb\nc"
 
 
 def test_cmd_logs_missing_trace_raises(tmp_path, monkeypatch):
@@ -1501,7 +1501,7 @@ def test_cmd_logs_missing_trace_raises(tmp_path, monkeypatch):
     r = device.cmd_logs(ns(app="kit-ar"))
     st = r.stages[-1]
     assert st.status == "failed"
-    assert st.detail == "RuntimeError: kmg-trace.log not pulled: ERROR: not found"
+    assert st.detail == "RuntimeError: app.log not pulled: ERROR: not found"
 
 
 def test_cmd_logs_resolve_failure_shows_in_first_stage(tmp_path, monkeypatch):
@@ -2446,5 +2446,37 @@ def test_register_unknown_verb_rejected(parser):
         parser.parse_args(["device", "snap"])
 
 
-def test_register_tail_accepts_negative(parser):
-    assert parser.parse_args(["device", "logs", "--app", "x", "--tail", "-1"]).tail == -1
+def test_register_tail_rejects_negative(parser):
+    with pytest.raises(SystemExit):
+        parser.parse_args(["device", "logs", "--app", "x", "--tail", "-1"])
+
+
+def test_device_logs_does_not_fetch_images_by_default(monkeypatch, parser):
+    sources = []
+
+    def copy(dev, domain, ident, source, dest, timeout=120):
+        sources.append(source)
+        dest.write_text("sample")
+        return True, ""
+
+    monkeypatch.setattr(device, "_devicectl", FakeCtl())
+    monkeypatch.setattr(device, "_copy_from", copy)
+    args = parser.parse_args(["device", "logs", "--app", "kit-ar", "--device", "s17"])
+    assert args.handler(args).ok
+    assert sources == ["Documents/app.log"]
+
+
+def test_device_logs_custom_filename(monkeypatch, parser):
+    monkeypatch.setattr(device, "_devicectl", FakeCtl())
+    args = parser.parse_args(["device", "logs", "--app", "kit-ar", "--device", "s17",
+                              "--log-name", "example-trace.log"])
+    result = args.handler(args)
+    assert result.ok
+    assert [Path(p).name for p in result.artefacts] == ["example-trace.log"]
+
+
+@pytest.mark.parametrize("name", ["../app.log", "/outside.log", ".log", "app.jpg", "dir/file.log"])
+def test_device_logs_requires_plain_log_filename(parser, name):
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["device", "logs", "--app", "kit-ar", "--log-name", name])
+    assert exc.value.code == 2

@@ -4,6 +4,10 @@
 
 ### For people using earlier checkouts
 
+- **Device logs.** The default file is now `Documents/app.log`. Use
+  `--log-name NAME.log` for an existing app’s filename. Photos require
+  `--include-capture`. A zero tail now omits the log text from the receipt,
+  and negative counts are rejected. The full log is still saved to disk.
 - **Signing.** `apple signing pipeline` now adds capabilities only when
   explicitly requested with `--caps`. It still creates and installs profiles.
   Check the [signing guide](docs/APPLE-TOML.md#signing-modes) before running

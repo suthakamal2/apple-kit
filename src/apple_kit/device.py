@@ -8,12 +8,14 @@ A locked device makes the ``launch`` stage BLOCKED with detail ``needs_unlock`` 
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
 import subprocess
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 
 from apple_kit import aqua, bridge, governor, locks, project, xcode_path
@@ -559,16 +561,35 @@ def _copy_from(dev: dict, domain: str, ident: str | None, source: str, dest: Pat
     return (res.rc == 0 and dest.exists()), ("" if res.rc == 0 else _err(res, data))
 
 
+def _log_filename(value: str) -> str:
+    """Keep both the remote source and local destination inside their own directories."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*[.]log", value):
+        raise argparse.ArgumentTypeError("expected a plain .log filename such as app.log")
+    return value
+
+
+def _line_count(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected a whole number of lines") from exc
+    if count < 0:
+        raise argparse.ArgumentTypeError("expected a non-negative line count")
+    return count
+
+
 def cmd_logs(args) -> Receipt:
     r = Receipt(command="device logs")
     got = _resolve_app_device(r, args)
     if not got:
         return r
     _, dev, tgt = got
-    ev = r.evidence_dir()
     with r.stage("pull") as st:
+        ev = r.evidence_dir()
+        log = _log_filename(args.log_name)
+        names = [log, "last_capture.jpg"] if args.include_capture else [log]
         pulled, missing = [], {}
-        for name in ("kmg-trace.log", "last_capture.jpg"):
+        for name in names:
             ok, err = _copy_from(dev, "appDataContainer", tgt["bundle"], f"Documents/{name}", ev / name)
             if ok:
                 pulled.append(name)
@@ -576,11 +597,15 @@ def cmd_logs(args) -> Receipt:
             else:
                 missing[name] = err or "not present"
         st.data["missing"] = missing
-        if "kmg-trace.log" not in pulled:
-            raise RuntimeError(f"kmg-trace.log not pulled: {missing.get('kmg-trace.log')}")
-        lines = (ev / "kmg-trace.log").read_text(errors="replace").splitlines()
-        st.data["tail"] = lines[-args.tail:]
-        st.detail = f"kmg-trace.log {len(lines)} lines" + (" + last_capture.jpg" if len(pulled) > 1 else "")
+        if log not in pulled:
+            raise RuntimeError(f"{log} not pulled: {missing.get(log)}")
+        tail = deque(maxlen=args.tail)
+        count = 0
+        with (ev / log).open(errors="replace") as stream:
+            for count, line in enumerate(stream, start=1):
+                tail.append(line.rstrip("\n"))
+        st.data["tail"] = list(tail)
+        st.detail = f"{log} {count} lines" + (" + last_capture.jpg" if len(pulled) > 1 else "")
     return r
 
 
@@ -699,10 +724,15 @@ def register(sub) -> None:
     _no_bridge_flag(v)
     v.set_defaults(handler=cmd_launch)
 
-    v = vs.add_parser("logs", help="pull Documents/kmg-trace.log (+last_capture.jpg) wirelessly")
+    v = vs.add_parser("logs", help="copy an app log from Documents (default: app.log)")
     v.add_argument("--app", required=True)
     v.add_argument("--device", default="device")
-    v.add_argument("--tail", type=int, default=20)
+    v.add_argument("--log-name", type=_log_filename, default="app.log", metavar="NAME.log",
+                   help="filename in the app's Documents directory (default: app.log)")
+    v.add_argument("--include-capture", action="store_true",
+                   help="also request the app's Documents/last_capture.jpg if present")
+    v.add_argument("--tail", type=_line_count, default=20,
+                   help="log lines to include in the receipt (default: 20, 0 omits text). Copies the full file.")
     _no_bridge_flag(v)
     v.set_defaults(handler=cmd_logs)
 

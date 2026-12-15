@@ -36,7 +36,7 @@ final class LogRedactorTests: XCTestCase {
         for secret in [
             "0123456789abcdef0123456789abcdef01234567",
             "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5z+/=",
-            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+            ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", syntheticSignature].joined(separator: "."),
             "Bearer aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5z",
             "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5z",
             "QzvMkrTpnLxqWbfHjdRsyVcgNpmXtrKq",
@@ -46,6 +46,8 @@ final class LogRedactorTests: XCTestCase {
             XCTAssertTrue(result.contains("[redacted"), secret)
         }
     }
+    // Keep realistic segment lengths without storing signed tokens in the test suite.
+    private let syntheticSignature = String(repeating: "x", count: 43)
     private let redactor = LogRedactor.standard
     private let uuid = "123e4567-e89b-12d3-a456-426614174000"
     private let hex40 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"
@@ -104,7 +106,7 @@ final class LogRedactorTests: XCTestCase {
 
     func testLongRunsAreRedactedWithLength() {
         XCTAssertEqual(redactor.redact("sha1 \(hex40) done"), "sha1 [redacted:40] done")
-        let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        let jwt = ["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ", syntheticSignature].joined(separator: ".")
         XCTAssertEqual(redactor.redact(jwt), "[redacted:127]")
         // A secret-looking key name is redacted too; the value still is.
         XCTAssertEqual(redactor.redact("\(hex40).authorization: v"), "[redacted:54]: [redacted]")

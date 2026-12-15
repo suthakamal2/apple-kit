@@ -277,8 +277,8 @@ def test_split_flags_certified_marker_not_flag():
 
 
 @pytest.mark.parametrize("repo,tilde,expected", [
-    ("~/brain", "~/", "~/brain"),
-    ("~/my brain", "~/", "~/'my brain'"),
+    ("~/workspace", "~/", "~/workspace"),
+    ("~/my workspace", "~/", "~/'my workspace'"),
     ("/abs path x", "~/", "'/abs path x'"),
     ("plain", "~/", "plain"),
     ("~", "~/", "'~'"),  # bare ~ is quoted whole; expansion needs the slash

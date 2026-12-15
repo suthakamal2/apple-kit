@@ -96,6 +96,19 @@ completed some writes.
   account. For deterministic UI checks without a model, use `scenario run`
   with a reviewed scenario.
 
+## Physical devices
+
+When a saved device is unreachable, `device deploy`, `launch`, `logs` and
+`crashlogs` can start a RoamRun bridge over Tailscale. The bridge can remain
+active after the command exits. Pass `--no-bridge` to prevent it starting.
+
+`apple device logs` copies the full `Documents/app.log` from the selected
+app into the evidence directory. Choose another plain filename with
+`--log-name example.log`. The receipt includes the last 20 lines by default.
+Use `--tail 0` to omit log text from the receipt. The full copy remains on
+disk. Only `--include-capture` requests `Documents/last_capture.jpg`.
+Review both files before sending evidence to an agent or a bug tracker.
+
 ## Evidence and bug reports
 
 New per-run directories under `~/Library/Logs/apple-kit/` are private to the

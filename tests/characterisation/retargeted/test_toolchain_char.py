@@ -2727,7 +2727,7 @@ def test_seed_package_pins_source_eq_repo_dir_renamed_marker(tmp_path, monkeypat
     assert (app_dir / pins_path_markup()).read_text() == "in-place"
 
 
-def test_seed_package_pins_home_brain_source_used_when_repo_misses(tmp_path, monkeypatch):
+def test_seed_package_pins_home_checkout_source_used_when_repo_misses(tmp_path, monkeypatch):
     app_dir = tmp_path / "app"
     home = tmp_path / "home"
     rel = app_cfg()["dir"]
@@ -3979,5 +3979,3 @@ def test_discover_xcodes_includes_multiple_installs(tmp_path, monkeypatch):
         make_app_with_plist(tmp_path, name, {"CFBundleShortVersionString": "26.4"})
     record_run(monkeypatch, lambda cmd, kw: result(json.dumps([{"platform": "iphoneos", "sdkVersion": "26.4"}])))
     assert len(tc.discover_xcodes()) == 2
-
-
