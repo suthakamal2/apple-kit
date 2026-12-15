@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apple-kit"
+version = "0.1.0"
+description = "Stdlib-only CLI to build, sign, deploy and test Apple apps"
+requires-python = ">=3.11"
+dependencies = []
+license = { text = "MIT" }
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+apple = "apple_kit.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+apple_kit = [
+    "scenarios/*.json",
+    "templates/*/*.tmpl",
+    "templates/*/*/*/*.tmpl",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+markers = ["macos: needs macOS"]

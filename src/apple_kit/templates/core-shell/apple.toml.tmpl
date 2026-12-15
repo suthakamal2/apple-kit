@@ -1,0 +1,13 @@
+# __MODULE__ — starter apple.toml for the app scaffolded by `apple init core`.
+# The Foundation-only Core package lives in Core/; add the Mac-only Shell under App/ when
+# you need pixels or a device, then point `dir` and `project` at its generated Xcode project.
+schema = 1
+
+[team]
+id = "ABCDE12345"
+
+[apps.__SLUG__]
+bundle = "com.example.__SLUG__"
+dir = "Core"
+project = "__MODULE__.xcodeproj"
+scheme = "__MODULE__"

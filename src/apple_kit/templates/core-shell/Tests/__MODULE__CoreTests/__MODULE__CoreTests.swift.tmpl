@@ -1,0 +1,16 @@
+import XCTest
+@testable import __MODULE__Core
+
+final class __MODULE__CoreTests: XCTestCase {
+    /// A fake conforming to the Core's protocol — the Linux-testable substitute for the
+    /// Shell's real (Darwin) implementation. This is the pattern every capability uses.
+    private struct FakeTimeSource: TimeSource {
+        let value: Double
+        func now() -> Double { value }
+    }
+
+    func testTickedUsesInjectedTime() {
+        let beat = Heartbeat().ticked(using: FakeTimeSource(value: 42))
+        XCTAssertEqual(beat, Heartbeat(lastTick: 42))
+    }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "settings-smoke",
+  "app": "com.apple.Preferences",
+  "sim": "iphone",
+  "steps": [
+    {
+      "action": "launch"
+    },
+    {
+      "action": "openurl",
+      "url": "App-prefs:",
+      "note": "Settings restores its last screen on relaunch; the root URL resets navigation"
+    },
+    {
+      "action": "wait",
+      "seconds": 2
+    },
+    {
+      "action": "tap",
+      "label": "General",
+      "scroll": "up"
+    }
+  ],
+  "assert": [
+    {
+      "kind": "ui_contains",
+      "label": "About"
+    },
+    {
+      "kind": "screenshot"
+    }
+  ]
+}

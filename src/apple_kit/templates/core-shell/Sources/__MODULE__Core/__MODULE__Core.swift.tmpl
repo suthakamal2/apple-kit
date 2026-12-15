@@ -1,0 +1,28 @@
+import Foundation
+
+// __MODULE__Core: portable logic for __MODULE__. NO Apple UI/device frameworks here — those
+// belong in the Mac-only Shell. Reach device capabilities through a protocol declared
+// here; the Shell provides the real (Darwin) impl, tests provide a fake. This file is
+// a starting example — replace it with your domain.
+
+/// An external capability the Shell supplies and tests fake. The signature is portable
+/// (no Apple types), so the Core stays Linux-buildable. Replace `TimeSource` with your
+/// real boundary — a sensor, a store, a capture source, the system clock, etc.
+public protocol TimeSource {
+    /// Seconds since some reference. The Shell wires this to the real device clock.
+    func now() -> Double
+}
+
+/// A pure value type with pure logic — fully testable on Linux, no Mac required.
+public struct Heartbeat: Equatable {
+    public let lastTick: Double
+
+    public init(lastTick: Double = 0) {
+        self.lastTick = lastTick
+    }
+
+    /// Pure transform driven by an injected capability — the unit the Core tests cover.
+    public func ticked(using time: TimeSource) -> Heartbeat {
+        Heartbeat(lastTick: time.now())
+    }
+}

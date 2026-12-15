@@ -1,0 +1,63 @@
+# apple.toml — apple-kit project descriptor, schema 1.
+#
+# Place this file at the root of your app repository (or point APPLE_KIT_PROJECT at it).
+# Every value below is fake; replace it with your own.
+#
+# Schema version. Required, must be 1.
+schema = 1
+
+# Your Apple Developer team ID: exactly 10 characters, A-Z and 0-9.
+[team]
+id = "ABCDE12345"
+
+# Optional: per-command defaults.
+[defaults]
+device = "Demo Device"          # default physical device name
+simulator = "Demo Simulator"    # default simulator name
+configuration = "Debug"         # default build configuration
+timeout_s = 900                 # default command timeout in seconds (> 0)
+
+# Optional: resource governor limits for this host.
+[hostguard]
+max_builds = 2                  # concurrent builds (>= 1)
+max_sims = 4                    # concurrent simulators (>= 0)
+qos = "utility"                 # "utility" | "user-initiated" | "background"
+disk_min_gb = 20                # refuse to build below this free disk (>= 0)
+
+# Optional: remote build/deploy host over SSH. Placeholders only.
+[remote]
+host = "build-host.example.com"
+user = "builder"
+path = "/srv/apple-kit"
+port = 22                       # 1..65535
+identity = "/path/to/demo-identity-file"
+
+# One table per app, keyed by slug (^[a-z][a-z0-9-]*$).
+[apps.demo]
+bundle = "com.example.demo"     # reverse-DNS bundle identifier (required)
+dir = "apps/demo"               # relative path inside the repo (required, no leading '/' or '..')
+project = "Demo.xcodeproj"      # required
+scheme = "Demo"                 # required
+process = "Demo"                # optional, default = scheme
+product = "Demo"                # optional, default = scheme
+signing = "asc-auto"            # "asc-auto" | "manual" (default "asc-auto")
+platforms = ["iOS", "watchOS"]  # subset of iOS, watchOS, macOS, tvOS, visionOS (default ["iOS"])
+watch = ["Sources", "Tests"]    # optional paths watched for rebuilds
+build = "xcodegen"              # "xcodegen" | "queue" | "xcodebuild" (default "xcodebuild")
+ota_target = "demo"             # optional OTA target name
+# model = "Resources/Model.mlmodelc"   # optional path to a gitignored model
+
+# Optional: the embedded watchOS companion app.
+[apps.demo.watch_app]
+scheme = "DemoWatch"
+product = "Demo Watch App"
+bundle = "com.example.demo.watchkitapp"
+
+# Optional: signing audit expectations.
+[apps.demo.signing_audit]
+expected_team = "ABCDE12345"    # default = team.id
+require_entitlements = ["com.apple.developer.healthkit"]
+forbid_entitlements = ["com.apple.developer.associated-domains"]
+profile_max_age_days = 365      # > 0, default 365
+
+# An app with no [apps.<slug>] table is fine: the table may even be absent entirely.

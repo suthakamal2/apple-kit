@@ -1,0 +1,29 @@
+# __MODULE__
+
+Native Apple-platform app (__PLATFORMS__). Built **Linux-first**: all logic lives in the
+Foundation-only `Core/` SwiftPM package and is unit-tested on Linux; the Mac-only Shell
+is added only when you need pixels or a device.
+
+## Core (this is what you build on Linux)
+
+```bash
+swift build --package-path Core   # build
+swift test  --package-path Core   # unit tests
+```
+
+All logic goes in `Core/Sources/__MODULE__Core/`. Reach every Apple capability (UI, sensors,
+HealthKit, ARKit, RealityKit, …) through a **protocol** declared in the Core; provide a
+fake in `Core/Tests/__MODULE__CoreTests/` so it's testable here. The starter `TimeSource`/`Heartbeat`
+example shows the pattern — replace it with your domain.
+
+## Shell (Mac only — add when you need it)
+
+The Shell is a thin Xcode target that conforms the Core's protocols to real frameworks and
+draws pixels. It is the **only** Mac-bound part. When you're ready:
+
+1. Add `App/` with an xcodegen `project.yml` (scheme `__MODULE__`), then set `dir = "App"` and
+   `project` in `apple.toml` to point at it.
+2. Depend on `__MODULE__Core`; keep the Shell logic-free (a `View` is a projection of a Core view-model).
+3. Install and launch it on a simulator: `apple sim build-run --app __SLUG__`.
+
+Keep `swift test --package-path Core` green on every change — that's the gate.
