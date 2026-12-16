@@ -1,8 +1,9 @@
 // swift-tools-version:6.0
 import PackageDescription
 
-// __MODULE__Core — portable, Foundation-only logic for __MODULE__. Builds and unit-tests on
-// Linux; the Mac-only Shell conforms its protocols to real Apple frameworks and draws pixels.
+// __MODULE__Core: portable logic for __MODULE__ that uses only Foundation.
+// It builds and runs its tests on Linux. The app target, built on a Mac,
+// implements its protocols with Apple frameworks and draws the UI.
 let package = Package(
     name: "__MODULE__Core",
     platforms: [__PLATFORMS__],

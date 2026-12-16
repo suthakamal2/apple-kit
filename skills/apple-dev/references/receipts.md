@@ -1,85 +1,84 @@
-# Read a receipt
+# Act on a receipt
 
-Capture stdout, stderr and the process status separately. Put `--json` on the
-apple-kit side of any `--` separator, for example `apple exec --json -- pwd`.
-Even a non-zero exit can carry a useful receipt.
+This page tells a coding agent what to do with the result of an `apple`
+command and which evidence to keep. The full definition of the receipt, with
+every field and a tested parser, is in
+[Read the result of a command](https://github.com/suthakamal2/apple-kit/blob/main/docs/CONTRACT.md).
 
-## A local check in Python
+## Capture the result
 
-This example verifies the bundled template without creating a project or
-contacting a Mac. It prints only stage names and statuses. Keep the captured
-output private when [diagnosing failures](troubleshooting.md).
+1. Add `--json` before any `--` separator, for example
+   `apple exec --json -- pwd`.
+2. Capture stdout, stderr and the exit code separately. Progress messages go
+   to stderr.
+3. Parse stdout as JSON whatever the exit code is. A failed or blocked command
+   still prints a receipt.
+4. Accept the receipt only if it is a JSON object, it has a `stages` array and
+   its `exit_code` equals the process exit code.
 
-```python
-import json
-import os
-import subprocess
+If any check in step 4 fails, you have no receipt.
 
-run = subprocess.run(
-    ["apple", "init", "list-templates", "--json"],
-    env={**os.environ, "KIT_APPLE_REMOTE": "0"},
-    capture_output=True, text=True, check=False,
-)
-try:
-    receipt = json.loads(run.stdout)
-except ValueError:
-    raise SystemExit(f"No JSON receipt (exit {run.returncode}). Inspect stderr locally.")
+## Decide what to do next
 
-if (not isinstance(receipt, dict)
-        or receipt.get("command") != "init list-templates"
-        or receipt.get("exit_code") != run.returncode
-        or not isinstance(receipt.get("stages"), list)):
-    raise SystemExit("Unexpected receipt or mismatched exit code")
+| Result | Do this |
+|---|---|
+| Exit 0 | Confirm the receipt proves your claim. See the next section. |
+| Exit 1 with a receipt | Find the stage with status `failed`. Read its `detail`, then `context.stdout` or the file at `log_path`. Fix the cause. |
+| Exit 2 with a receipt | Find the stage with status `blocked`. A prerequisite is missing. Fix the environment or report it. Do not edit code to get past it. |
+| No receipt, exit 2 | Usage error or SSH failure. Read stderr and correct the command or the connection. After a lost connection, check the state on the Mac first. |
+| No receipt, any other exit | Treat the outcome as unknown. Keep stdout and stderr. |
 
-for stage in receipt["stages"]:
-    print(stage["name"], stage["status"])
-if run.returncode != 0:
-    raise SystemExit(run.returncode)
-if receipt.get("ok") is not True or not any(
-    s["name"] == "scaffold" and s["status"] == "passed"
-    and "core-shell" in s["data"].get("templates", [])
-    for s in receipt["stages"]
-):
-    raise SystemExit("No evidence of the core-shell template")
-```
+Trust `status` and `exit_code` over the text in `detail`. A blocked `swift`
+stage can carry a `detail` that starts with `FAIL`.
 
-For other commands, replace the command name and success check together.
-For example, on `sim build-run` check `context.udid`, `context.bundle` and a
-passed `verify` stage. For `scenario run`, look for the expected assertion
-stages. Confirm the expected artefact exists when the request is for a file.
+**Check the current state before you repeat a command that writes.** A
+non-zero exit does not undo the stages that passed. An install can succeed
+before the launch fails. After a dropped SSH connection the command may have
+run on the Mac, so the outcome is unknown.
 
-## Decide what happened
+[Troubleshooting](troubleshooting.md) lists common symptoms and the next step
+for each. The rule that derives the exit code is in
+[exit codes](https://github.com/suthakamal2/apple-kit/blob/main/docs/CONTRACT.md#exit-codes).
 
-| Exit | With a receipt | Next step |
-|---|---|---|
-| 0 | `ok` is true. At least one stage passed and all others passed or were skipped. | Check that all required work actually ran. |
-| 1 | A stage failed, or no stage passed and none was blocked. A failure takes precedence over a block. | Inspect failures and any partial changes. |
-| 2 | One or more stages were blocked and none failed. | Resolve the named prerequisite or invalid input. |
+## Confirm the receipt proves your claim
 
-Without a receipt, help, bare group usage, version output and the Mac info probe
-can exit 0 as text. Argument errors and many SSH failures exit 2. Other remote
-or runtime errors can return other codes. Missing, malformed or inconsistent
-output cannot establish that work succeeded or that nothing changed.
+Exit 0 means the stages that ran succeeded. Before you report success, check
+these.
 
-Read every stage's `name`, `status`, `detail`, `duration_s`, optional `log_path`
-and verb-specific `data`. A skipped stage can be intentional, as with
-`device deploy --no-launch`. A scenario's `run` stage may summarise a later
-step, so inspect that step too. A failed receipt can follow a successful
-install. Check the existing state before repeating a write.
+- `command` is the command you meant. `apple init demo` reports `init core`.
+- The stage you depend on is present and its status is `passed`. A `skipped`
+  stage did no work. `device deploy --no-launch` skips `launch` and `verify`,
+  for example.
+- The target is right. For `sim build-run`, compare `context.udid` and
+  `context.bundle` with what you intended.
+- For `scenario run`, the assertion stages you expect are present and passed.
+  When the `run` stage reads `stopped at` followed by a stage name, read that
+  stage.
+- For `agent run`, you passed `--success`. Without it the `verdict` stage
+  passes on the model's own claim and sets `data.unverified` to true.
+- For a file, its path is in `artefacts` and the file exists.
+
+`swift check` compiles nothing. Do not report it as a build or a test run.
 
 ## Preserve evidence
 
-- `context` carries verb-specific results. For example, `sim ui` returns
-  `context.ui` and `swift discover` returns text in `context.stdout`.
-- `artefacts` can include directories and paths relative to the working
-  directory on the execution host. Use the actual paths in the receipt.
-- The CLI attempts to save `receipt.json` under `~/Library/Logs/apple-kit/`.
-  A directory in `evidence_dir` alone does not prove the file was written.
-  Preserve stdout with the job result. Avoid constructing paths from timestamps.
-- When forwarding with `--pull DIR --json`, inspect `pulled` for the mapping
-  from remote paths to local files. Only eligible regular files from the Mac's
-  apple-kit log and cache roots can transfer. A successful command can have a
-  missing download. Check stderr and verify each required local file.
-- Treat the entire receipt, logs and media as sensitive. Command arguments,
-  key IDs, key paths, device details and user-visible content can appear.
-  Share only the minimum redacted evidence needed to explain the result.
+Keep the command line, the host that ran it, the exit code, stdout and stderr
+together with your result.
+
+- Every run saves its receipt as `receipt.json` in a new evidence directory
+  under `~/Library/Logs/apple-kit/`. Take the path from `artefacts` or
+  `evidence_dir` in the receipt. Do not build it from the time.
+- If saving fails, the command warns on stderr and still prints the receipt.
+  `evidence_dir` alone does not prove the file was written, so keep the stdout
+  you captured.
+- Paths in `artefacts` and `log_path` are on the machine that ran the command.
+  For a forwarded command that is the Mac. A path can be a directory, and it
+  can be relative to the directory the command ran in.
+- To copy evidence from the Mac, forward the command with `--pull DIR --json`
+  and read the `pulled` object, which maps each Mac path to its local copy.
+  Only regular files under the Mac's apple-kit log and cache directories are
+  copied. A command can pass while a copy fails, so check stderr and confirm
+  that each file you need exists locally.
+- Treat receipts, logs and screenshots as sensitive. They can contain command
+  arguments, key IDs, key paths, device details and whatever the app shows on
+  screen. Share only the redacted part that explains the result.

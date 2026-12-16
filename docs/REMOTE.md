@@ -1,132 +1,314 @@
 # Run apple-kit on a Mac over SSH
 
-The Mac executes commands in **its own checkout of your app**. Apart from the
-[typecheck upload](#special-case-toolchain-typecheck), ordinary commands
-transfer no source files. A successful build can describe a different revision
-from the one open in your editor.
+This page explains how to run `apple` from Linux, or from a second Mac,
+against a Mac that has Xcode. It is for anyone whose editor and whose Mac are
+different machines.
 
-## Connect a Linux client
+Running a command on the Mac over SSH is called SSH forwarding. The app's Git
+working tree on the Mac is called the Mac checkout.
 
-1. Install apple-kit on both machines. On the Mac, from the apple-kit source
-   checkout, create an isolated environment for the remote CLI.
+**The Mac runs each command in its own checkout. Apart from the files that
+`toolchain typecheck` uploads, nothing copies your source to the Mac.** A
+successful build can describe a different revision from the one open in your
+editor.
+[Keep the Mac checkout current](#keep-the-mac-checkout-current) explains how
+to check.
 
-```sh
-python3 -m venv "$HOME/.venvs/apple-kit"
-"$HOME/.venvs/apple-kit/bin/python" -m pip install .
-"$HOME/.venvs/apple-kit/bin/python" -m apple_kit --version
+## You need
+
+- An SSH alias for the Mac with key authentication that works
+  non-interactively. apple-kit runs `ssh` with `BatchMode=yes`, so a password
+  or passphrase prompt fails instead of waiting.
+- apple-kit installed on the Mac for the Python interpreter that
+  `KIT_APPLE_PYTHON` names.
+- A Git checkout of the app on the Mac, at the path that `KIT_APPLE_REPO` or
+  `--mac-repo` names.
+
+## Set up the Mac and the client
+
+1. On the Mac, from the apple-kit source checkout, install apple-kit into its
+   own virtual environment.
+
+   ```sh
+   python3 -m venv "$HOME/.venvs/apple-kit"
+   "$HOME/.venvs/apple-kit/bin/python" -m pip install .
+   "$HOME/.venvs/apple-kit/bin/python" -m apple_kit --version
+   ```
+
+   The last command prints the installed version.
+
+2. On the client, install apple-kit as the
+   [README](../README.md#try-the-cli) describes, then check it.
+
+   ```sh
+   apple --version
+   ```
+
+   You should see `apple-kit` and a version number. This command is answered
+   on the client and does not contact the Mac.
+
+3. On the client, name the SSH alias, the Mac checkout and the Mac
+   interpreter. Replace the sample values with your own. Quote a path that
+   starts with `~/` so that the Mac expands it, not your local shell.
+
+   ```sh
+   export KIT_APPLE_SSH_HOST=lab-mac
+   export KIT_APPLE_REPO='~/work/demo'
+   export KIT_APPLE_PYTHON=/Users/you/.venvs/apple-kit/bin/python
+   ```
+
+   Without `KIT_APPLE_PYTHON`, the Mac runs `/opt/homebrew/bin/python3`.
+   Whichever interpreter runs, it must be able to import `apple_kit`. A
+   separate pipx or uv tool installation on the Mac does not make it
+   importable from the system Python.
+
+4. Ask the Mac to describe itself.
+
+   ```sh
+   apple --mac-info
+   ```
+
+   You should see one line in this form.
+
+   ```text
+   mac=<host> repo=<path> head=<commit> dirty=<count> python=<version>
+   ```
+
+   This proves that SSH works, that the checkout exists and that the
+   interpreter starts. It does not prove that the interpreter can import
+   apple-kit.
+
+5. Run one forwarded command.
+
+   ```sh
+   apple init list-templates
+   ```
+
+   You should see `OK  init list-templates` and a receipt path under the Mac
+   account's home directory. That path shows the command ran on the Mac. A
+   Python error that says there is no module named `apple_kit` means
+   `KIT_APPLE_PYTHON` names an interpreter without apple-kit.
+
+6. Run `apple toolchain doctor` to check Xcode and the simulators on the Mac.
+   Run `apple exec --status` to check the GUI session. An SSH login alone does
+   not give you one. See [HOST.md](HOST.md).
+
+## Where each command runs
+
+On Linux, every command is forwarded to the Mac unless you set
+`KIT_APPLE_REMOTE=0`. The table shows what each command group does when you
+set it, and what the group needs on the Mac when you forward it.
+
+| Command group | With `KIT_APPLE_REMOTE=0` on Linux | Needs on the Mac |
+|---|---|---|
+| `init` | Runs | Nothing |
+| `swift` | Runs | Nothing |
+| `host status` | Runs, but reports the Linux machine | Nothing |
+| `host install-guard`, `host uninstall-guard` | Failed, exit 1 | GUI session |
+| `toolchain` | Blocked, exit 2 (`typecheck` without `--app`: failed, exit 1) | Xcode |
+| `sim`, `scenario`, `agent` | Blocked, exit 2 | Xcode and the Kit simulators |
+| `exec` | Blocked, exit 2 | GUI session |
+| `mac` | Blocked, exit 2 | Xcode and a GUI session |
+| `device` | Failed, exit 1 | Xcode and a paired device |
+| `signing` | Blocked, exit 2 | App Store Connect credentials |
+
+The third column names the main requirement only. `apple toolchain doctor`
+reports the rest. The `signing` row describes a machine with no App Store
+Connect credentials.
+
+Blocked means a requirement is missing, and the receipt names it. The failed
+results come from commands that call `launchctl`, which Linux does not have.
+They are the `device` commands, `toolchain typecheck` without `--app`, and
+the two guard commands. `device deploy`, `device launch` and `device logs`
+are blocked instead when they cannot find the app's project file,
+`apple.toml`.
+
+Every result in the table comes with a receipt, on Linux too. Only a usage
+error exits 2 without one. [CONTRACT.md](CONTRACT.md#exit-codes) defines the
+exit codes.
+
+The rules that decide where a command runs are these.
+
+- On Linux, a command is forwarded unless `KIT_APPLE_REMOTE=0` is set.
+- On macOS, a command runs locally.
+- A command line with `-h`, `--help` or `--version` before any `--` is
+  answered locally, on Linux too.
+- `--mac-host` and `--mac-info` before any `--` always use SSH. This holds on
+  macOS, with `KIT_APPLE_REMOTE=0`, and when the command line also asks for
+  help or the version.
+
+From a Mac client, add `--mac-host lab-mac` to each command you want the other
+Mac to run.
+
+## What is sent to the Mac
+
+apple-kit sends the command line and nothing else, with one exception:
+[`toolchain typecheck`](#what-toolchain-typecheck-uploads) uploads the files
+you name.
+
+The Mac runs this command, with each argument quoted so that it arrives
+unchanged and in the same order.
+
+```text
+cd <repo> && exec <python> -m apple_kit <arguments>
 ```
 
-2. On the client, use an existing SSH alias with non-interactive access.
-   Replace the sample paths with the Mac account's paths. The interpreter
-   must be able to import `apple_kit`. A separate pipx or uv tool installation
-   does not make it importable from the system Python.
+Arguments can appear in logs and receipts on the Mac. Do not put secrets in
+them.
 
-```sh
-export KIT_APPLE_REMOTE=1
-export KIT_APPLE_SSH_HOST=lab-mac
-export KIT_APPLE_REPO='~/work/demo'
-export KIT_APPLE_PYTHON=/Users/builder/.venvs/apple-kit/bin/python
-apple --mac-info
-apple init list-templates --json
+Environment variables are not forwarded. Variables that configure apple-kit,
+such as `APPLE_KIT_PROJECT`, `SWIFT_REPO_ROOT`, `DEVELOPER_DIR`, the App Store
+Connect settings and the host limits in [HOST.md](HOST.md), must be set on the
+Mac.
+
+The standard input of your shell is not forwarded either.
+
+A path argument means a path on the Mac. Quote `'~/x'`, or use a path
+relative to the Mac checkout. If your shell expands `~/x` to a path under your
+local home directory, apple-kit forwards it unchanged. On a client whose home
+directory is not under `/Users/`, it also prints a warning that the value "is
+a path on this host, not the Mac".
+
+### Forwarding options
+
+apple-kit reads these options on the client and removes them from the command
+line before it forwards the rest. Put them before any `--`. Give a value as
+`--flag value` or `--flag=value`. `--mac-info` takes no value.
+
+| Option | Effect |
+|---|---|
+| `--mac-host HOST` | SSH destination. Letters, digits and `_.@:-` only. |
+| `--mac-repo PATH` | Mac checkout to run in. |
+| `--pull DIR` | Copy result files back into local `DIR`. |
+| `--mac-info` | Print the one-line description of the Mac and run nothing else. |
+
+| Variable | Sets | Default |
+|---|---|---|
+| `KIT_APPLE_REMOTE` | `0` turns forwarding off on Linux | `1` |
+| `KIT_APPLE_SSH_HOST` | SSH destination when `--mac-host` is absent | `mac` |
+| `KIT_APPLE_REPO` | Mac checkout when `--mac-repo` is absent | `~/example/repo-main` |
+| `KIT_APPLE_PYTHON` | Python interpreter on the Mac | `/opt/homebrew/bin/python3` |
+
+The default checkout path is a placeholder. Set `KIT_APPLE_REPO` or pass
+`--mac-repo`.
+
+## Keep the Mac checkout current
+
+No apple-kit command copies source to the Mac checkout. You update it with
+Git on the Mac: commit and push from your editor's machine, then pull on the
+Mac.
+
+Before you trust a result, run `apple --mac-info`.
+
+```text
+mac=<host> repo=<path> head=<commit> dirty=<count> python=<version>
 ```
 
-3. Compare the reported Git revision and dirty-file count with the project
-   you intend to test. The information probe checks the directory and Python
-   version. The second command actually imports the remote package. If both
-   succeed, try `apple swift discover --json` and check the paths.
+- `head` is the short commit ID of the Mac checkout. Compare it with
+  `git rev-parse --short HEAD` in your own checkout.
+- `dirty` is the number of lines that `git status --porcelain` prints on the
+  Mac. Any number above 0 means the Mac has modified or untracked files that
+  your commit does not describe.
 
-4. Run `apple toolchain doctor --json` for Xcode and simulator diagnostics.
-   A remote login alone does not supply a GUI session. Use `apple exec --status`
-   to check the Mac session before requesting GUI automation.
+If `head` differs or `dirty` is not 0, the build or test result describes the
+Mac's files, not yours.
 
-To return to local execution, set `KIT_APPLE_REMOTE=0` and omit explicit host
-flags. On a Mac client, use `--mac-host lab-mac` on each remote command.
+### What `toolchain typecheck` uploads
 
-## When forwarding happens
+`toolchain typecheck` is the only command that sends files. It packs the
+files you name, normally Swift files, and sends them over the SSH connection.
+Each file must be a relative path without `..` and a regular file. The total
+must be at most 5 MiB.
 
-`apple` is a single program on every host, but the entry point chooses where the command runs.
+Without `--app`, the Mac unpacks the files into a new directory named
+`/tmp/apple-kit-tc.XXXXXX`, type-checks them there and deletes the directory.
+The check runs in that directory, not in the Mac checkout. The command does
+set `PYTHONPATH` to the Mac checkout, so Python can import modules from the
+top of it.
 
-- On **macOS**, the CLI runs locally — except when `--mac-info`/`--mac-host` is given,
-  which always forward (handy for probing the remote setup).
-- On a **non-macOS** host, every invocation is re-run over ssh on the Mac **except**:
-  - `apple --help` / `apple -h`, and any command line that contains `-h`/`--help` before a
-    `--` separator (argparse can answer those without touching the Mac);
-  - `apple --version`.
-- The forwarder's own flags are the exception to `KIT_APPLE_REMOTE=0`: a command line
-  carrying `--mac-info` or `--mac-host` is **always handled by the forwarder** — those flags
-  need the Mac (an ssh round trip) even when forwarding is switched off for the verb itself.
+With `--app`, the Mac unpacks the files into the same kind of temporary
+directory. It then copies them into a reusable detached Git worktree at
+`~/Library/Caches/apple-kit/tc-worktree/<slug>` and type-checks the app
+there. Each run first resets that worktree to the current `HEAD` of the Mac
+checkout and removes untracked files from it. The tree that is checked is
+therefore the Mac's committed `HEAD` plus your uploads. Uncommitted edits on
+the Mac are not included.
 
-`KIT_APPLE_REMOTE=0` therefore runs the CLI **locally** even on Linux: useful for the
-portable verbs (`init` scaffolding, the `swift` gate, `--help`) and for testing the receipt
-machinery. The macOS-only verbs (simulator, device, Xcode, Aqua session) still need a Mac:
-with forwarding disabled they fail on Linux — some report `blocked` receipts, others exit
-non-zero without a receipt — so the supported way to use these verbs from a Linux host is
-ssh forwarding to a Mac.
+The Mac's main working tree is not changed. Git records the extra worktree in
+that repository, and the worktree stays between runs. Later builds do not use
+it.
 
-## Forwarder-only flags
+`--dirty` works only with `--app`. It adds the files that Git reports as
+modified or untracked under `apps/` or `clients/` in your local directory:
+`.swift` files, `Package.swift` and `project.yml`. Files under `Vendor/` or
+`.build/` are left out. Review what Git reports before you send it.
 
-These are parsed on the calling host and **never forwarded** (they are stripped before the
-remote command is built):
+## What `--pull` copies back
 
-| flag | meaning |
+Receipts, logs and screenshots are written on the Mac. `--pull DIR` copies
+them to the client after the command ends.
+
+```sh
+apple --pull ./evidence sim shot
+```
+
+You should see the receipt summary, with a `→ <local path>` line under each
+file that was copied.
+
+With `--pull`, apple-kit adds `--json` to the forwarded command if you did
+not, and reads the receipt from the output. It then considers every path in
+the receipt's `artefacts` list and every stage `log_path`.
+
+A path is copied only if all of these hold.
+
+- It is under `/Users/<any account>/Library/Logs/apple-kit/` or
+  `/Users/<any account>/Library/Caches/apple-kit/`. The account does not have
+  to be the SSH user.
+- It has no `..` part and only ordinary path characters.
+- On the Mac it is a regular file and not a symbolic link, and its resolved
+  path is also under one of those two roots.
+
+Directories are never copied. A path outside the two roots is skipped without
+a message. A path that fails the check on the Mac is skipped with a line on
+stderr that starts `apple: not pulling`.
+
+apple-kit creates `DIR` if needed. A file whose name is already taken in `DIR`
+gets a `2-` prefix, then `3-`. A failed copy prints
+`apple: scp of <path> failed` and does not change the exit code.
+
+If you passed `--json`, the output is the receipt with an added `pulled`
+object that maps each Mac path to its local copy. Otherwise the output is the
+summary, followed by the command's captured output from the receipt.
+
+The exit code is the receipt's `exit_code`. If no receipt can be read, the
+Mac's raw output is printed, nothing is copied, and the exit code is the SSH
+status.
+
+Without `--pull`, output streams from the Mac as it would locally, and the
+exit code is the exit code of the command on the Mac.
+
+With or without `--pull`, an SSH status of 255 is reported as an unreachable
+Mac and exits 2. `ssh` returns 255 for its own errors, and apple-kit cannot
+tell that apart from a command on the Mac that exits 255.
+
+## Common failures
+
+Each of these prints one line on stderr and exits 2 with no receipt, unless
+the table says otherwise.
+
+| Message | Cause and fix |
 |---|---|
-| `--mac-host H` | ssh destination (default from `KIT_APPLE_SSH_HOST`, else the module default `mac`) |
-| `--mac-repo P` | path of the app working directory on the Mac (default from `KIT_APPLE_REPO`, else `~/example/repo-main`; a leading `~/` is expanded by the remote shell) |
-| `--pull DIR` | after the run, `scp` allow-listed artefacts from the receipt back into local `DIR` |
-| `--mac-info` | do not run a verb; print one line describing the Mac (host, repo, git `HEAD`, dirty-file count, python version) |
+| `ssh binary not found on this host` | The client has no `ssh` program. Install an SSH client. |
+| `ssh to <host> failed (rc=255): Mac unreachable` | SSH could not connect or authenticate. Run `ssh <host> true` and fix that first. |
+| `invalid --mac-host` | The destination has a character outside letters, digits and `_.@:-`, or starts with `-`. |
+| `<flag> needs a value` | A forwarding option is the last word on the line. |
+| `mac info failed on <host>` | `--mac-info` could not read the checkout or start Python. Check `KIT_APPLE_REPO` and `KIT_APPLE_PYTHON`. The exit code is the remote status. |
+| `typecheck file must be a relative path without '..'` | Run `toolchain typecheck` from a directory above the files and name them relatively. |
+| `typecheck file not found or not a regular file` | A named file is missing on the client, or is a directory. |
+| `typecheck upload exceeds 5 MB` | Name fewer files. |
 
-Environment fallbacks for the first two, plus the interpreter used on the Mac:
+SSH gives up connecting after 10 seconds.
 
-| env var | overrides |
-|---|---|
-| `KIT_APPLE_SSH_HOST` | the `--mac-host` default |
-| `KIT_APPLE_REPO` | the `--mac-repo` default |
-| `KIT_APPLE_PYTHON` | the python binary invoked on the Mac (default `/opt/homebrew/bin/python3`) |
-
-A forwarder flag may be given as `--flag value` or `--flag=value`. The host value must
-match `[A-Za-z0-9_.@:-]+` and must not start with `-`; anything else is refused with one
-stderr line and exit 2.
-
-## Transport and failure modes
-
-- Transport is **ssh only**, wherever an `ssh` binary exists. Arguments are quoted with
-  `shlex` and reach the Mac byte-for-byte (order preserved); the remote command is
-  `cd <repo> && exec <python> -m apple_kit <argv>`.
-- **Missing ssh binary** (e.g. a container with no ssh): one clean error line on stderr —
-  `apple: ssh binary not found on this host, …` — and **exit 2**. No receipt: nothing ran.
-- **Unreachable Mac** (ssh rc 255): one explanation line ("Mac unreachable; check …") and
-  **exit 2**.
-- **Local path warning:** arguments that your shell expanded into a path on the calling
-  host (e.g. an unquoted `~/x` became `/home/you/x`) are flagged on stderr as "a path on
-  this host, not the Mac"; use an absolute Mac path or a path relative to its checkout.
-
-## `--pull`: artefact retrieval
-
-Without `--pull`, output behaves exactly like a local run: the remote stdout/stderr streams
-through, and the process exit code is the remote receipt's exit code. With `--pull DIR`:
-
-1. The CLI forces `--json` on the forwarded command (adding it before any child arguments when absent).
-2. The last JSON object on stdout that looks like a receipt is parsed.
-3. Every path in the receipt's `artefacts` and stage `log_path` fields that matches the
-   allow-list (`/Users/<name>/Library/Logs|Caches/apple-kit/...`, no `..`, only ordinary
-   path characters) is checked on the Mac. A regular file whose resolved path also
-   passes the filter and which is not a symlink is copied with `scp` into local `DIR` (created on demand; name clashes
-   get a `2-`, `3-`, … prefix). Failed copies print a line but do not change the exit code.
-4. Output is the receipt summary — with the local copies appended as `→ <local path>` lines
-   and the receipt's captured `stdout`/`stderr` context printed after it — or the receipt
-   JSON with an added `"pulled": {remote path: local path}` object when the caller passed
-   `--json`. The exit code is the remote receipt's exit code.
-
-## Special case: `toolchain typecheck`
-
-For `toolchain typecheck`, the forwarder sends the specified local files to a
-temporary directory on the Mac. Use relative paths without `..`. The files
-must be regular files totalling at most 5 MiB.
-
-With `--app`, the Mac applies uploads to a temporary copy of the app tree.
-Only in this mode does `--dirty` add locally modified or untracked Swift and
-manifest files under `apps/` or `clients/` to the upload. This does not update
-the checkout used by later builds.
-
-Review modified and untracked files before sending them. Command arguments
-are sent to the Mac and may appear in logs.
+A command that reaches the Mac and then waits or reports `blocked` is usually
+held by a host limit, a missing GUI session or a missing simulator.
+[HOST.md](HOST.md) covers those.

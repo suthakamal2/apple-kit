@@ -1,8 +1,48 @@
-# Configure an app with `apple.toml`
+# Describe your apps in `apple.toml`
 
-Use [`apple.toml.example`](../apple.toml.example) for the full schema. For an existing
-Xcode project at `apps/demo/Demo.xcodeproj`, start with these fields in a repository-root
-`apple.toml`. Replace the example team ID, bundle identifier and project details.
+This page is for anyone who points apple-kit at an app repository. It lists
+what `apple.toml`, the project file, must contain, how apple-kit finds it and
+what each key does.
+
+[`apple.toml.example`](../apple.toml.example) shows every key in one file.
+The parser is [`project.py`](../src/apple_kit/project.py). Terms such as
+slug and Core package are defined in the [glossary](README.md#glossary).
+
+## What apple-kit expects of your repository
+
+apple-kit needs one `apple.toml`. The directory that holds the file is the
+project root. Everything else is named by keys in the file.
+
+Each app has its own table. The table name is the slug, `demo` in
+`[apps.demo]`, and you pass it to commands as `--app demo`. The table names
+four things.
+
+- `dir`, a directory relative to the project root.
+- `project`, an Xcode project relative to `dir`.
+- `scheme`, a scheme in that project.
+- `bundle`, the bundle identifier of the app.
+
+The parser checks the shape of the values. It does not check that the
+directory, the Xcode project or the scheme exist. A command that needs them
+finds out when it runs. `apple sim build-run` is blocked with
+`app directory unavailable` when `dir` is missing.
+
+Commands that build with Xcode run from `dir`. If `dir` contains a
+`project.yml`, `apple sim build-run`, `apple device deploy` and the Mac build
+commands run `xcodegen generate` there first. Otherwise they use the Xcode
+project already in the directory. The `apple toolchain` commands that take
+`--app` skip the XcodeGen step when `project.yml` and the file tree are
+unchanged, or when you pass `--no-xcodegen`.
+
+The [Swift gate](SWIFT-GATE.md) does not read `apple.toml`. It works on Swift
+packages, and by default it looks for them under `apps/` in the working
+directory. Keep each Core package at `apps/<slug>/Core` and the gate finds it
+without arguments.
+
+## The smallest file that works
+
+This is the file that `apple init demo` writes to `apps/demo/apple.toml`,
+without its comments.
 
 ```toml
 schema = 1
@@ -12,38 +52,26 @@ id = "ABCDE12345"
 
 [apps.demo]
 bundle = "com.example.demo"
-dir = "apps/demo"
+dir = "Core"
 project = "Demo.xcodeproj"
 scheme = "Demo"
 ```
 
-The table name supplies the app slug, here `demo`. Commands such as
-`apple sim build-run --app demo` use it to select an app. The [Swift gate](SWIFT-GATE.md)
-works directly with Swift packages and needs no project file.
+`schema`, `[team].id` and the four keys of each app are required. The `[apps]`
+table itself is optional, so a file with only `schema` and `[team]` parses.
+Write `schema` before the first table header. TOML reads a key written after
+a header as part of that table.
 
-For a new project, `KIT_APPLE_REMOTE=0 apple init demo` creates `apps/demo/Core/` and a
-starter `apps/demo/apple.toml`. It preserves an existing descriptor even with `--force`.
-The starter contains placeholders for a future Xcode project. When you add the app
-under `apps/demo/App/`, set `dir = "App"` in that descriptor and update `project` and
-`scheme` to match.
+The starter file is a placeholder until an Xcode project exists. Replace the
+team ID and the bundle identifier with your own. When you add an app target,
+set `dir` to its directory and check `project` and `scheme`. The
+[`examples/tick`](../examples/tick) example does this. Its `prepare.sh` copies
+an app into `apps/tick/App` and changes `dir = "Core"` to `dir = "App"`.
 
-## Which file is used?
+`apple init` never overwrites an existing `apple.toml`, even with `--force`.
 
-Discovery runs on the host executing the command. With [SSH forwarding](REMOTE.md),
-that means the Mac's checkout and environment.
-
-1. `apple signing verify --project FILE` uses that exact file. A missing file blocks the audit.
-2. Otherwise, `APPLE_KIT_PROJECT` wins if it names an existing file. A missing path
-   falls through to discovery.
-3. The nearest `apple.toml` in the working directory or a parent wins.
-4. As a last resort, a single `apps/*/apple.toml` under the working directory wins.
-   With multiple matches, change into one app directory or set `APPLE_KIT_PROJECT`.
-
-The parser reads one file. A root descriptor takes precedence over scaffolded files
-when running from the root. A validation error stops the search.
-
-To check discovery and schema locally with the Python interpreter that has
-`apple_kit` installed, run the following from the app repository.
+To check that a file parses, run this from your repository with the Python
+that has apple-kit installed.
 
 ```sh
 python3 -c 'from apple_kit.project import load_project
@@ -51,108 +79,221 @@ p = load_project()
 print(p.path, sorted(p.apps))'
 ```
 
-This reads the descriptor without checking Xcode, model files or credentials.
+You should see the path of the file and the list of slugs. A missing or
+invalid file raises `ProjectError`. For a wrong key or value, the message
+names the key and its table, such as `unknown key 'foo' in [apps.demo]`. This
+check reads the file only. It does not look for Xcode, model files or
+credentials.
 
-## Schema 1
+## How apple-kit finds the file
 
-[`project.py`](../src/apple_kit/project.py) accepts the top-level integer `schema = 1`
-and the tables below. Write `schema` before the first table header. The only other
-required field is `[team].id`, a string of ten uppercase letters or digits (`A-Z0-9`).
-You can omit `[apps]` until a command needs an app. Unknown keys are errors.
-Boolean values are invalid for numeric fields.
+apple-kit looks in this order and reads the first file it finds.
 
-### `[apps.<slug>]`
+1. The path in the `APPLE_KIT_PROJECT` environment variable, if it names an
+   existing file. A path that does not exist is ignored without a message.
+2. The nearest `apple.toml` in the working directory or one of its parents.
+3. A single `apps/*/apple.toml` below the working directory. This lets
+   commands run from the directory where you ran `apple init`.
 
-Use one table per app. A slug starts with a lower-case ASCII letter and may contain
-lower-case ASCII letters, digits and hyphens. Use the exact slug on the command line.
+With several `apps/*/apple.toml` files and none above them, the command
+stops. The message lists the files and tells you to change into one app
+directory or set `APPLE_KIT_PROJECT`. With no file at all, the message says
+where apple-kit searched.
 
-| Field | Default | Meaning |
-|---|---|---|
-| `bundle` | Required | Reverse-DNS identifier such as `com.example.demo`. The parser permits letters, digits, dots and hyphens and requires a dot. |
-| `dir` | Required | App directory relative to the descriptor's directory. No leading `/` or `..` path component. |
-| `project` | Required | Xcode project relative to `dir`, e.g. `Demo.xcodeproj`. |
-| `scheme` | Required | Xcode scheme name. |
-| `process` | `scheme` | Running process name. |
-| `product` | `scheme` | Built product name without `.app`. |
-| `signing` | `"asc-auto"` | Device build signing mode, `"asc-auto"` or `"manual"`. See [Signing modes](#signing-modes). |
-| `platforms` | `["iOS"]` | Non-empty list drawn from `iOS`, `watchOS`, `macOS`, `tvOS`, `visionOS`. The list describes targets. Deployment support depends on the command. |
-| `model` | Unset | Asset path. Device and Mac builds check that it exists. Relative paths start at the descriptor's directory. |
-| `ota_target` | Unset | Label shown during OTA resolution. OTA deployment is unavailable in this build. |
-| `watch` | `[]` | List of path strings. Reserved for rebuild tracking. |
-| `build` | `"xcodebuild"` | Reserved selector accepting `"xcodegen"`, `"queue"` or `"xcodebuild"`. Device and Mac builds run XcodeGen when `project.yml` exists in `dir`. |
+Only one file is read. Files are not merged. If the file found is invalid,
+the command stops there and does not try the next location.
+
+`apple signing verify --project FILE` is the one exception. It reads exactly
+that file, and a missing file blocks the audit.
+
+The search runs on the machine that executes the command. With
+[SSH forwarding](REMOTE.md#where-each-command-runs), that is the Mac. The
+file in the Mac checkout and the environment on the Mac decide.
+
+## Top-level keys
+
+An unknown key in any table is an error. So is an unknown table. `true` and
+`false` are not accepted where a number is expected.
+
+| Key | Type, default and effect |
+|---|---|
+| `schema` | Integer, required. Must be `1`. |
+| `[team].id` | String, required. Ten characters from `A-Z` and `0-9`. This is your Apple developer team ID. Builds with `asc-auto` signing pass it to Xcode as `DEVELOPMENT_TEAM`. It is also the default `expected_team` of the signing audit. |
+| `[apps.<slug>]` | One table per app. The slug starts with a lowercase letter and continues with lowercase letters, digits or hyphens. |
+
+Pass the slug to `--app` exactly as the table names it.
+
+## Keys of `[apps.<slug>]`
+
+| Key | Type, default and effect |
+|---|---|
+| `bundle` | String, required. Letters, digits, dots and hyphens, with at least one dot. The bundle identifier of the app. Simulator builds pass it to Xcode as `PRODUCT_BUNDLE_IDENTIFIER`. `apple mac build` fails when the built app carries a different identifier. |
+| `dir` | String, required. A path relative to the project root. It must not start with `/` or contain `..`. Xcode commands run from this directory. |
+| `project` | String, required. The Xcode project, relative to `dir`. Passed to `xcodebuild -project`. |
+| `scheme` | String, required. Passed to `xcodebuild -scheme`. |
+| `process` | String. Defaults to `scheme`. The name of the running process. |
+| `product` | String. Defaults to `scheme`. The name of the built `.app` without the suffix. |
+| `signing` | String, `"asc-auto"` or `"manual"`. Defaults to `"asc-auto"`. Read by `apple device deploy` only. See [Signing modes](#signing-modes). |
+| `platforms` | Non-empty list of strings from `iOS`, `watchOS`, `macOS`, `tvOS` and `visionOS`. Defaults to `["iOS"]`. `apple device deploy` is blocked when the platform of the device is not listed. The Mac build commands are blocked when `iOS` is not listed. |
+| `model` | String, optional. A path to a model asset, absolute or relative to the project root. `apple device deploy` and the Mac build commands are blocked with `model asset missing` when the path does not exist. Nothing downloads or creates the asset. |
+| `watch` | List of strings. Defaults to `[]`. **No effect.** |
+| `build` | String, one of `xcodegen`, `queue` and `xcodebuild`. Defaults to `"xcodebuild"`. **No effect.** Whether XcodeGen runs depends on `project.yml` in `dir`, not on this key. |
+| `ota_target` | String, optional. **No effect** beyond one line of receipt text. Over-the-air deployment is not available in apple-kit. |
 
 ### `[apps.<slug>.watch_app]`
 
-For a watchOS companion, supply all three strings, `scheme`, `product` and `bundle`.
-Adding `"watchOS"` to `platforms` alone leaves device deployment without a watch target.
+Add this table when the app has a watchOS companion. All three keys are
+required strings.
+
+| Key | Effect |
+|---|---|
+| `scheme` | The scheme that builds the watch app. |
+| `product` | The name of the built watch app. Also used as its process name. |
+| `bundle` | The bundle identifier of the watch app. |
+
+Listing `"watchOS"` in `platforms` is not enough. Without this table, a
+command that targets a watch is blocked with `no_watch_target`.
 
 ### `[apps.<slug>.signing_audit]`
 
-`apple signing verify` requires this table. An empty table enables the defaults.
-The starter from `apple init` omits it.
+`apple signing verify` needs this table. Without it the command is blocked
+with `no signing_audit configured`. An empty table turns the audit on with the
+defaults. The starter file from `apple init` does not include it.
 
-```toml
-[apps.demo.signing_audit]
-```
+| Key | Type, default and effect |
+|---|---|
+| `expected_team` | String in the same format as `[team].id`, which is the default. The team that the provisioning profile and its application identifier must carry. |
+| `require_entitlements` | List of strings. Defaults to `[]`. Each key must be present in both the profile and the signed app. |
+| `forbid_entitlements` | List of strings. Defaults to `[]`. Each key must be absent from both. |
+| `profile_max_age_days` | Positive integer. Defaults to `365`. An older profile is reported as a warning and the audit still passes. An expired profile fails the audit. |
 
-| Field | Default | Check |
-|---|---|---|
-| `expected_team` | `team.id` | Team ID in the profile and its application identifier. Same format as `team.id`. |
-| `require_entitlements` | `[]` | List of keys that must appear in both the profile and the signed app. |
-| `forbid_entitlements` | `[]` | List of keys that must be absent from both. |
-| `profile_max_age_days` | `365` | Positive integer. An older profile triggers a warning. An expired profile fails the audit. |
-
-On a Mac with a built app containing `embedded.mobileprovision`, run the audit from the
-directory containing the descriptor.
+On the Mac, run the audit against a built app that contains
+`embedded.mobileprovision`.
 
 ```sh
-apple signing verify apps/demo/build/Demo.app --app-slug demo --project apple.toml
+apple signing verify apps/demo/build/Demo.app --app-slug demo
 ```
 
-Pass `--app-slug` for a product named `Demo.app`. Without it the verifier matches the
-directory name minus `.app` against `bundle`. Only a directory named
-`com.example.demo.app` would match this example automatically.
-For a profile wildcard such as `com.example.*`, the verifier treats the dot
-as literal. It accepts `com.example.demo` and rejects `com.exampleother.demo`
-and `com.example`. See [Apple’s wildcard App ID examples](https://developer.apple.com/library/archive/qa/qa1713/_index.html).
+The command exits 0 when no check fails. See
+[exit codes](CONTRACT.md#exit-codes) for the other outcomes.
 
-The [verifier](../src/apple_kit/verify_signing.py) checks entitlement **key presence**.
-A key whose value is `false` still counts as present. The audit reads the embedded
-profile and `codesign` output locally and needs no App Store Connect credentials.
+Pass `--app-slug`. Without it, the audit takes the name of the `.app`
+directory, removes the suffix and looks for an app whose `bundle` equals it.
+`Demo.app` does not match `com.example.demo`.
+
+The audit checks that an entitlement key is present. It does not look at the
+value, so a key set to `false` counts as present.
+
+A profile may carry a wildcard application identifier such as
+`ABCDE12345.com.example.*`. The audit treats the dot before the star as
+literal. That profile accepts `com.example.demo` and rejects
+`com.exampleother.demo` and `com.example`. Apple describes
+[wildcard App IDs](https://developer.apple.com/library/archive/qa/qa1713/_index.html)
+in a technical note.
+
+The audit reads the profile inside the app and the output of `codesign`. It
+changes nothing on the Mac or in the developer account, and it needs no
+App Store Connect credentials.
 
 ## Signing modes
 
-`apple device deploy` reads the app's `signing` field. `apple mac build` and
-`apple mac deploy` have a separate `--signing` option that defaults to `asc-auto`.
-Choose `--signing manual` on those commands to keep the project's pinned settings.
+A signing mode decides which signing arguments apple-kit adds to a device or
+Mac build. There are two. `asc-auto` is automatic signing with an App Store
+Connect API key. `manual` leaves signing to the settings in your Xcode
+project.
 
-Automatic signing allows Xcode to update provisioning and register devices. On the
-build host, apple-kit resolves each App Store Connect identifier (`ASC_ISSUER_ID`
-and `ASC_KEY_ID`) from the matching macOS Keychain account under service
-`dev.applekit.asc`, then from the same-named environment variable. Other hosts
-use the environment. `ASC_PRIVATE_KEY_PATH` overrides the default private key path
-`~/.appstoreconnect/private_keys/AuthKey_<key_id>.p8`.
+Two places choose the mode.
 
-**Account writes.** `apple signing devices sync` previews missing devices. Adding
-`--apply` registers every missing device in scope. `apple signing pipeline`
-creates and installs a new profile for each requested bundle on every run.
-It adds capabilities only when you supply `--caps`. If an older script relied
-on the previous defaults, specify `--caps HEALTHKIT PUSH_NOTIFICATIONS`
-only for bundles that actually need both. Use `signing profiles ensure`
-to reuse an existing valid development profile when possible.
+- `apple device deploy` reads the `signing` key of the app.
+- `apple mac build` and `apple mac deploy` ignore that key. They take a
+  `--signing` option, which defaults to `asc-auto`.
 
-Keep private keys outside the repository. Build receipts redact the issuer ID from
-the recorded argument list. Key IDs, file paths and tool output may still be visible.
-Review receipts and logs before sharing them. See [SECURITY.md](../SECURITY.md).
+Simulator builds ignore the mode. They sign ad hoc with no provisioning
+profile.
 
-## Reserved tables
+### `asc-auto`
 
-The parser validates these optional fields. **They have no effect on commands.**
-Use command flags for device and simulator selection, `KIT_APPLE_MIN_FREE_GIB` for
-the governor's disk floor and [forwarder settings](REMOTE.md) for SSH.
+- **Reads:** `[team].id`, the App Store Connect key ID and issuer ID, and the
+  private key file. If an ID or the key file is missing, the build is blocked
+  with `asc_credentials_missing`.
+- **Can change on the Mac:** apple-kit itself writes only the build output.
+  Signing assets are managed by `xcodebuild`, as the next line describes.
+- **Can change in the developer account:** apple-kit makes no account call of
+  its own during a build. It passes `-allowProvisioningUpdates` and
+  `-allowProvisioningDeviceRegistration` to `xcodebuild`. According to
+  `man xcodebuild`, the first lets `xcodebuild` create and update profiles,
+  App IDs and certificates for automatically signed targets. The second lets
+  it register the destination device.
 
-| Table | Accepted fields |
+**Treat an `asc-auto` build as one that can write to your developer
+account.** apple-kit sets no limit on what `xcodebuild` does with those two
+flags.
+
+For this build only, apple-kit overrides four build settings. They are
+`CODE_SIGN_STYLE=Automatic`, `DEVELOPMENT_TEAM` set to `[team].id`, an empty
+`PROVISIONING_PROFILE_SPECIFIER` and `CODE_SIGN_IDENTITY=Apple Development`.
+Your project files are not edited.
+
+### `manual`
+
+- **Reads:** nothing for signing. The credentials are not looked up.
+- **Can change on the Mac:** apple-kit adds no signing arguments. The signing
+  settings pinned in your Xcode project apply as they are.
+- **Can change in the developer account:** apple-kit passes neither
+  provisioning flag and makes no account call.
+
+### Where the credentials come from
+
+apple-kit resolves the key ID and the issuer ID one at a time. On macOS it
+first reads the Keychain service `dev.applekit.asc`, accounts `ASC_KEY_ID`
+and `ASC_ISSUER_ID`. If an entry is missing, or on another system, it reads
+the environment variable of the same name.
+
+The private key is the file named by `ASC_PRIVATE_KEY_PATH`. If that variable
+is unset, the file is `~/.appstoreconnect/private_keys/AuthKey_<key_id>.p8`.
+
+`apple signing setup` stores all three for you. It copies the key file to
+that default path with owner-only permissions and writes the two IDs to the
+Keychain.
+
+### Commands that write to the developer account
+
+These commands are separate from the two modes. They do not read `apple.toml`.
+
+**`apple signing pipeline` creates a new provisioning profile for every
+bundle identifier you pass, on every run.** It does not reuse an earlier one.
+
+| Command | What it changes |
 |---|---|
-| `[defaults]` | Strings `device`, `simulator`, `configuration`. Positive integer `timeout_s`. |
-| `[hostguard]` | Integer `max_builds` ≥ 1, integer `max_sims` ≥ 0, number `disk_min_gb` ≥ 0. String `qos` must be `utility`, `user-initiated` or `background`. |
-| `[remote]` | Strings `host`, `user`, `path`, `identity`. Integer `port` from 1 to 65535. |
+| `apple signing pipeline` | In the account, one new iOS development profile per bundle, named `Kit Auto <identifier> <timestamp>`. The profile includes every development certificate and every registered device. Capabilities are enabled only for names you pass to `--caps`. On the Mac, the profile is written to both Xcode profile directories under `~/Library`. |
+| `apple signing profiles ensure` | Reuses the active development profile for the bundle that expires last. Creates one only when none exists. On the Mac, it writes that profile to the same two directories. |
+| `apple signing devices sync` | Nothing. It lists connected devices that the account lacks. With `--apply` it registers every one of them. |
+
+Prefer `apple signing profiles ensure` unless you need a fresh profile.
+
+### Keep credentials out of shared output
+
+Keep the private key outside the repository. A receipt records the build
+command with the issuer ID replaced by `<redacted>`. The key ID, the path of
+the key file and the output of the tools are not redacted. Read a receipt and
+its logs before you share them. See [SECURITY.md](../SECURITY.md).
+
+## Tables that are parsed and ignored
+
+**The three tables below have no effect on any command.** The parser checks
+their keys and values, and nothing reads the result.
+
+| Table | Accepted keys |
+|---|---|
+| `[defaults]` | Strings `device`, `simulator` and `configuration`. Positive integer `timeout_s`. |
+| `[hostguard]` | Integer `max_builds`, at least 1. Integer `max_sims`, at least 0. Number `disk_min_gb`, at least 0. String `qos`, one of `utility`, `user-initiated` and `background`. |
+| `[remote]` | Strings `host`, `user`, `path` and `identity`. Integer `port` from 1 to 65535. |
+
+Use these instead.
+
+- Choose a device or simulator with the options of each command.
+- Set host limits as [HOST.md](HOST.md) describes. The disk floor is the
+  environment variable `KIT_APPLE_MIN_FREE_GIB`, not `disk_min_gb`. See
+  [Disk floor](HOST.md#disk-floor).
+- Set up SSH forwarding as [REMOTE.md](REMOTE.md) describes. A host written
+  in `[remote]` does not forward anything.

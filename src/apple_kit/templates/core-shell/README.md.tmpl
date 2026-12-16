@@ -1,33 +1,66 @@
 # __MODULE__
 
-Start with the `__MODULE__Core` Swift package. It contains app logic and tests.
-The generated `apple.toml` is a starting point for adding an Xcode target later.
+`apple init` created this app directory. Besides this README, it holds:
 
-## Run the first test
+- `Core/`: the `__MODULE__Core` Swift package, with app logic and a passing
+  test. It uses only Foundation, so it builds and tests on Linux and macOS.
+- `apple.toml`: the project file. apple-kit reads it to find your app target, the
+  Xcode target that holds your SwiftUI and Apple framework code, once you add
+  one.
 
-From this directory with Swift 6 installed on Linux or macOS, run
+## Run the checks and tests
+
+Run these from the directory where you ran `apple init`, the one that holds
+`apps/`. The paths assume the default `--apps-dir`:
 
 ```sh
-swift test --package-path Core
+export KIT_APPLE_REMOTE=0
+apple swift check apps/__SLUG__/Core
+apple swift all apps/__SLUG__/Core
 ```
 
-Open `Core/Tests/__MODULE__CoreTests/__MODULE__CoreTests.swift`. The test gives
-`Heartbeat` a fake clock and expects a tick at 42. Implement new behaviour in
-`Core/Sources/__MODULE__Core/__MODULE__Core.swift`. Keep UI and device APIs in
-the app target, with protocols like `TimeSource` connecting them to the package.
+Each command prints `OK` on its first line and exits 0 when everything passes.
+On a machine that is not a Mac, apple-kit sends commands to a Mac over SSH by
+default. `KIT_APPLE_REMOTE=0` keeps them on this machine.
+
+`apple swift check` runs static checks and compiles nothing. `apple swift all`
+also builds the package and runs its tests, with `swift` from your PATH or,
+failing that, Docker and the `swift:6.0` image.
+
+With Swift 6 installed, you can also run the tests from `apps/__SLUG__`, the
+directory that holds this README: `swift test --package-path Core`.
+
+## Write your own logic
+
+The test in `Core/Tests/__MODULE__CoreTests/__MODULE__CoreTests.swift` gives
+`Heartbeat` a fake clock and expects a tick at 42. Replace the example in
+`Core/Sources/__MODULE__Core/__MODULE__Core.swift` with your own logic and
+tests. Keep UI and device code out of the package. That code belongs in the app
+target, connected to the package through protocols such as `TimeSource`.
 
 ## Add an iPhone app on a Mac
 
-1. Create your app in `App/` with Xcode or XcodeGen. Use the scheme `__MODULE__`.
-2. Link the local Swift package at `../Core` from the app and import `__MODULE__Core`.
-3. Set `dir = "App"` in `apple.toml`. Check the project filename, scheme and bundle
-   ID. Use your own identifiers for distribution.
-4. Choose an available iPhone simulator with `xcrun simctl list devices available`.
-   Set `SIM_UDID` in your shell to its identifier before running these commands.
+You build the app target on a Mac with Xcode.
+
+1. Create the app in `App/` with Xcode or XcodeGen. Name the scheme
+   `__MODULE__`.
+2. Add the local Swift package at `../Core` to the app and import
+   `__MODULE__Core`.
+3. In `apple.toml`, set `dir = "App"`. Check that `project`, `scheme` and
+   `bundle` match your app. Replace the example team ID and bundle ID with your
+   own before you distribute the app.
+4. Run `xcrun simctl list devices available` and choose an iPhone simulator.
+   Each line shows a name, then the UDID in parentheses, then the state. Set
+   `SIM_UDID` in your shell to that UDID.
+
+Then, on the Mac, run:
 
 ```sh
 apple sim boot --sim "${SIM_UDID:?}"
 apple sim build-run --app __SLUG__ --sim "${SIM_UDID:?}"
 ```
 
-The apple-kit checkout includes a working example under `examples/tick/`.
+`apple sim build-run` generates the Xcode project if `App/project.yml` exists,
+then builds, installs and launches the app. It passes when the app is still
+running three seconds after launch. For a complete worked example, see the
+[Tick tutorial](https://github.com/suthakamal2/apple-kit/blob/main/examples/tick/README.md).

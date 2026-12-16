@@ -1,25 +1,26 @@
-# Copy to apple.toml at the root of your app repository. Replace the example
-# identifiers and paths. See docs/APPLE-TOML.md for discovery and all defaults.
+# Copy this file to apple.toml at the root of your app repository. Replace the
+# example identifiers and paths. docs/APPLE-TOML.md explains every key.
 schema = 1
 
 [team]
-id = "ABCDE12345"               # required, ten uppercase letters or digits
+id = "ABCDE12345"               # required: ten uppercase letters or digits
 
-# One table per app. Use --app demo to select this entry.
+# One table per app. The table name is the slug: pass --app demo to commands.
 [apps.demo]
 bundle = "com.example.demo"
-dir = "apps/demo"               # relative to the directory containing apple.toml
+dir = "apps/demo"               # relative to the directory of apple.toml
 project = "Demo.xcodeproj"      # relative to dir
 scheme = "Demo"
 
-# Optional app settings. The process and product default to the scheme.
+# Optional keys. process and product default to scheme.
 process = "Demo"
-product = "Demo"                # omit the .app suffix
-signing = "asc-auto"            # device builds only, or "manual" for pinned settings
+product = "Demo"                # without the .app suffix
+signing = "asc-auto"            # or "manual". Read by apple device deploy only
 platforms = ["iOS", "watchOS"]
-# model = "apps/demo/Resources/Model.mlmodelc"  # must already exist if specified
+# device deploy and the Mac build commands are blocked if this path is missing.
+# model = "apps/demo/Resources/Model.mlmodelc"
 
-# Reserved settings. These do not start a watcher, select a builder or enable OTA.
+# These three keys are parsed and have no effect.
 watch = ["Sources", "Tests"]
 build = "xcodegen"
 ota_target = "demo"
@@ -30,29 +31,30 @@ scheme = "DemoWatch"
 product = "Demo Watch App"
 bundle = "com.example.demo.watchkitapp"
 
-# Required by apple signing verify. Keep just the header to use the defaults.
-# Replace the sample entitlement rules with the keys your build should carry.
+# apple signing verify needs this table. The header alone uses the defaults.
+# Replace the sample entitlement keys with the ones your build should carry.
 [apps.demo.signing_audit]
 expected_team = "ABCDE12345"    # defaults to team.id
 require_entitlements = ["com.apple.developer.healthkit"]
 forbid_entitlements = ["com.apple.developer.associated-domains"]
-profile_max_age_days = 365      # positive integer, older profiles trigger a warning
+profile_max_age_days = 365      # positive integer. Older profiles warn
 
-# The three optional tables below are validated only. Commands ignore them.
+# The three tables below are parsed and have no effect on any command.
 [defaults]
 device = "Demo Device"
 simulator = "Demo Simulator"
 configuration = "Debug"
 timeout_s = 900
 
-# Set KIT_APPLE_MIN_FREE_GIB for the governor's actual disk floor.
+# Host limits are set as docs/HOST.md describes. The disk floor is the
+# environment variable KIT_APPLE_MIN_FREE_GIB, not disk_min_gb.
 [hostguard]
 max_builds = 2
 max_sims = 4
 qos = "utility"
 disk_min_gb = 20
 
-# Configure SSH forwarding with --mac-host and --mac-repo or the environment.
+# SSH forwarding is set up as docs/REMOTE.md describes.
 [remote]
 host = "build-host.example.com"
 user = "builder"

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "apple-kit"
 version = "0.1.0"
-description = "Stdlib-only CLI to build, sign, deploy and test Apple apps"
+description = "Build and test an Apple app's Swift core on Linux and drive Xcode on a Mac over SSH. Standard library only."
 requires-python = ">=3.11"
 dependencies = []
 license = "MIT"

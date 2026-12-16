@@ -2,8 +2,8 @@ import XCTest
 @testable import __MODULE__Core
 
 final class __MODULE__CoreTests: XCTestCase {
-    /// A fake conforming to the Core's protocol — the Linux-testable substitute for the
-    /// Shell's real (Darwin) implementation. This is the pattern every capability uses.
+    /// A fake that conforms to the package's protocol. On Linux it stands in for the
+    /// app target's real implementation. Use the same pattern for every capability.
     private struct FakeTimeSource: TimeSource {
         let value: Double
         func now() -> Double { value }

@@ -1,46 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 158" width="760" height="158" role="img" aria-labelledby="title desc">
-  <title id="title">Where apple-kit runs</title>
-  <desc id="desc">Build and test the Swift package on Linux. Use a Mac for the app build, simulator and signing.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 344" width="760" height="344" role="img" aria-labelledby="title desc">
+  <title id="title">Where apple-kit commands run and what they return</title>
+  <desc id="desc">On Linux, apple-kit checks, builds and tests the Swift package that holds the app logic. App builds, signing, simulators and devices run on a Mac with Xcode. A command for the Mac goes over SSH. Your checkout is not copied. Commands return a JSON receipt and an exit code: 0 passed, 1 failed, 2 blocked.</desc>
   <style>
-    svg { color: #1f5d74 }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 22px; fill: #365864 }
     .paper { fill: #f0f6f6 }
+    .box { fill: #fff; stroke: #b9ced3; stroke-width: 1.5 }
     .ink { fill: #162f3a }
-    .detail { fill: #365864 }
-    .stroke { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
-    .line { stroke: #7ea4ac; stroke-width: 2 }
+    .head { font-size: 26px; font-weight: 650; fill: #162f3a }
+    .strong { font-weight: 650; fill: #162f3a }
+    .wire { fill: none; stroke: #4f7f8b; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+    .key { font-weight: 650; fill: #fff; text-anchor: middle }
     .pass { fill: #13775e }
-    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif }
+    .fail { fill: #b3362b }
+    .hold { fill: #8f6200 }
     @media (prefers-color-scheme: dark) {
-      svg { color: #8bc9da }
+      text { fill: #bdd6de }
       .paper { fill: #14272f }
-      .ink { fill: #ecf6fa }
-      .detail { fill: #bdd6de }
-      .pass { fill: #247d68 }
+      .box { fill: #1b343e; stroke: #36535e }
+      .ink, .head, .strong { fill: #ecf6fa }
+      .wire { stroke: #7fb3c1 }
+      .key { fill: #fff }
     }
   </style>
-  <rect class="paper" width="760" height="158" rx="14"/>
-  <g class="stroke">
-    <rect x="36" y="46" width="86" height="64" rx="8"/>
-    <path d="M36 62h86M46 54h1m7 0h1m7 0h1M52 76l8 7-8 7m16 0h11"/>
-    <path class="line" d="M333 79h70m-10-9 10 9-10 9"/>
-    <g transform="translate(-54 0)">
-      <rect x="495" y="31" width="53" height="96" rx="11"/>
-      <path d="M514 39h15m-17 80h19"/>
-      <path d="M514 65h15m-20 9h25" class="line"/>
-      <rect x="509" y="86" width="25" height="9" rx="4.5" fill="currentColor" stroke="none"/>
-    </g>
-  </g>
-  <circle cx="113" cy="104" r="20" class="paper"/>
-  <circle cx="113" cy="104" r="16" class="pass"/>
-  <path d="M106 104l5 5 9-10" class="stroke" style="stroke:white;stroke-width:3"/>
-  <g class="ink" font-size="32" font-weight="650">
-    <text x="149" y="53">Linux</text>
-    <text x="514" y="53">Mac</text>
-  </g>
-  <g class="detail" font-size="25">
-    <text x="149" y="90">Swift package</text>
-    <text x="149" y="121">Unit tests</text>
-    <text x="514" y="90">Xcode builds</text>
-    <text x="514" y="121">Simulator &amp; signing</text>
-  </g>
+  <rect class="paper" width="760" height="344" rx="14"/>
+
+  <rect class="box" x="24" y="24" width="384" height="114" rx="10"/>
+  <text class="head" x="44" y="61">Linux <tspan font-weight="400">laptop, CI, container</tspan></text>
+  <text x="44" y="91">App logic in a Swift package</text>
+  <text x="44" y="119">check, build, test</text>
+
+  <path class="wire" d="M64 138v66m-7-9 7 9 7-9"/>
+  <text x="88" y="164"><tspan class="strong">SSH</tspan> sends the command,</text>
+  <text x="88" y="192">not your checkout</text>
+
+  <rect class="box" x="24" y="206" width="384" height="114" rx="10"/>
+  <text class="head" x="44" y="243">Mac <tspan font-weight="400">with Xcode</tspan></text>
+  <text x="44" y="273">app builds, signing,</text>
+  <text x="44" y="301">simulators, devices</text>
+
+  <path class="wire" d="M408 81h24v182h-24M432 172h22m-9-7 9 7-9 7"/>
+
+  <rect class="box" x="456" y="24" width="280" height="296" rx="10"/>
+  <text class="head" x="478" y="61" style="font-size:24px">Commands return</text>
+  <text x="478" y="91">a JSON receipt</text>
+  <text x="478" y="119">and an exit code</text>
+  <rect class="pass" x="478" y="160" width="34" height="34" rx="7"/>
+  <rect class="fail" x="478" y="206" width="34" height="34" rx="7"/>
+  <rect class="hold" x="478" y="252" width="34" height="34" rx="7"/>
+  <text class="key" x="495" y="185">0</text>
+  <text class="key" x="495" y="231">1</text>
+  <text class="key" x="495" y="277">2</text>
+  <text class="ink" x="526" y="185">passed</text>
+  <text class="ink" x="526" y="231">failed</text>
+  <text class="ink" x="526" y="277">blocked</text>
 </svg>

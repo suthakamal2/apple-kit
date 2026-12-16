@@ -1,40 +1,165 @@
 # apple-kit
 
-**Build and test your app’s Swift core on Linux. Use a Mac when you need Xcode.**
+**Build and test your app's Swift core on Linux. Use a Mac when you need Xcode.**
 
-Put your app’s rules, calculations and state in a portable Swift package.
-You and your coding agents can compile and test every change to that package
-on Linux, even if you all share one Mac. When you need Apple’s SDKs, the
-same `apple` CLI can run Xcode on the Mac over SSH.
+apple-kit is a command-line tool, `apple`, for developers and coding agents who
+build Apple apps and cannot always have the Mac to themselves. Put the
+app's logic in a portable Swift package and build and test every change to it
+on Linux. When you need Apple's SDKs, the same CLI runs Xcode, the simulator
+and devices on a Mac over SSH. Each command that does work records its result
+in a receipt, and `--json` prints it as JSON for a script or an agent to read. apple-kit wraps `xcodebuild`,
+`simctl` and `devicectl`. It does not replace Xcode.
 
-![Linux builds and tests the Swift core. A Mac builds and signs the app and runs simulator tests.](docs/workflow.svg)
+![Linux checks, builds and tests the Swift package that holds the app logic. Commands for app builds, signing, simulators and devices go over SSH to a Mac with Xcode, and commands on both sides return a JSON receipt and an exit code: 0 passed, 1 failed, 2 blocked.](docs/workflow.svg)
 
 [Try the CLI](#try-the-cli) · [Run the iPhone example](examples/tick/) ·
 [Connect a Mac](docs/REMOTE.md) · [Give an agent the skill](skills/apple-dev/SKILL.md)
 
 ## One feature, two tests
 
-In [Tick](examples/tick/), tapping a button records the time. The Swift code
-that records a tick takes a clock as an argument.
+In [Tick](examples/tick/), tapping a button records the time. The logic lives
+in a package that imports only Foundation, and it never reads the clock
+itself. It asks for the time through a protocol. This is the code that
+`apple init tick` generates, without its import line and comments:
 
-- **On Linux**, a test supplies a clock that always returns `42`. The test
-  checks the exact time recorded, with no delays or simulator.
-- **On a Mac**, [SwiftUI](examples/tick/App/Sources/TickApp.swift) passes the
-  real clock to the same function. A [simulator test](examples/tick/scenario.json)
-  taps **Tick** and checks that **Ready** becomes **Tick recorded**.
+```swift
+public protocol TimeSource {
+    func now() -> Double
+}
 
-Imagine a running app. You could test pace calculations and pause behaviour
-on Linux, keeping HealthKit and SwiftUI in the app target. Changing how you
-round a split time would take a unit test instead of an Xcode build.
+public struct Heartbeat: Equatable {
+    public let lastTick: Double
+
+    public init(lastTick: Double = 0) {
+        self.lastTick = lastTick
+    }
+
+    public func ticked(using time: TimeSource) -> Heartbeat {
+        Heartbeat(lastTick: time.now())
+    }
+}
+```
+
+On Linux, the generated test supplies a clock that always returns `42`
+and checks the exact time recorded. No simulator or delay is involved. The
+output below omits the receipt path.
+
+```swift
+final class TickCoreTests: XCTestCase {
+    private struct FakeTimeSource: TimeSource {
+        let value: Double
+        func now() -> Double { value }
+    }
+
+    func testTickedUsesInjectedTime() {
+        let beat = Heartbeat().ticked(using: FakeTimeSource(value: 42))
+        XCTAssertEqual(beat, Heartbeat(lastTick: 42))
+    }
+}
+```
+
+```text
+$ apple swift all apps/tick/Core
+OK  swift all
+  ✓ all                0.0s  PASS — 1 package(s)
+
+=== apps/tick/Core (docker swift:6.0) ===
+  ✓ import, manifest, complexity & test guards clean
+  ✓ build+test (4.7s)
+
+PASS — 1 package(s)
+```
+
+On a Mac, the [SwiftUI app](examples/tick/App/Sources/TickApp.swift)
+passes a real clock to the same method. A [scenario](examples/tick/scenario.json),
+a JSON script of UI steps and assertions, taps **Tick** and checks that
+**Ready** becomes **Tick recorded**. apple-kit replays it on a simulator
+through [AXe](https://github.com/cameroncooke/AXe). It is not an XCTest UI
+test, and no model is involved. This is step 3 of the
+[Tick tutorial](examples/tick/README.md), which sets `example` and `SIM_UDID`,
+as run on a Mac to check the tutorial. Timings and artefact paths are removed
+and the UDID is masked:
+
+```text
+$ apple scenario run "$example/scenario.json" --sim "$SIM_UDID"
+OK  scenario run
+  ✓ load             Record a tick
+  ✓ resolve          <simulator UDID>
+  ✓ run              scenario execution complete
+  ✓ boot             simulator booted and ready
+  ✓ step-1-launch    launch
+  ✓ step-1-assert-1  label='Ready' present
+  ✓ step-2-tap       tick
+  ✓ assert-1         label='Tick recorded' present
+```
+
+The design has costs:
+
+- You write a protocol and a fake for each device capability the logic uses.
+- The static check rejects Apple-only frameworks such as `SwiftUI`, `UIKit`
+  and `HealthKit` in the package, even inside `#if canImport`. Platform code
+  stays in the app target.
+- A Linux pass covers the logic. The screen still needs a simulator.
+- `init` writes the package, its test, a README and a project file. The app target,
+  signing and CI are yours to add.
+
+## Receipts and exit codes
+
+With `--json`, a command prints one receipt on stdout. Each stage of the work
+reports `passed`, `failed`, `blocked` or `skipped`, and the receipt names the
+evidence directory where logs and screenshots were saved. This is the receipt
+from a passing run of the same command with `--json`. The home directory is
+shortened, the `stdout` text is trimmed and `\u2014` escapes are shown as `—`:
+
+```jsonc
+{
+  "command": "swift all",
+  "ok": true,
+  "exit_code": 0,
+  "stages": [
+    {
+      "name": "all",
+      "status": "passed",
+      "detail": "PASS — 1 package(s)",
+      "duration_s": 0.0,
+      "log_path": null,
+      "data": {}
+    }
+  ],
+  "context": {
+    "stdout": "\n=== apps/tick/Core (docker swift:6.0) ===\n ... PASS — 1 package(s)\n"
+  },
+  "artefacts": [
+    "/home/you/Library/Logs/apple-kit/20261215-233148-swift-all/receipt.json"
+  ],
+  "evidence_dir": "/home/you/Library/Logs/apple-kit/20261215-233148-swift-all"
+}
+```
+
+The exit code mostly keeps a blocked environment apart from broken code, so an
+agent knows whether to edit the code or ask for help. It is not perfect: a
+Docker daemon that is installed but not running reports failed (exit 1).
+
+| Exit | Meaning | Seen on Linux while writing this page |
+|---|---|---|
+| `0` | Passed | `apple swift all` on the generated package |
+| `1` | Failed | The same command with the test expecting `43` |
+| `2` | Blocked | `apple swift all apps/tick/Core --native` with no `swift` installed |
+
+A usage error also exits 2, with a message on stderr and no receipt. So does
+forwarding when the Mac cannot be reached or `ssh` is missing. If the Mac
+checkout or its Python is wrong, the Mac shell's exit code comes back with no
+receipt. Check the exit code and the receipt together. [The receipt contract](docs/CONTRACT.md) lists the fields and
+[exit codes](docs/CONTRACT.md#exit-codes) in full.
 
 ## Try the CLI
 
-You’ll need Git, Python 3.11 or newer and a POSIX shell. The CLI uses only
-the Python standard library at runtime. Start in the cloned `apple-kit`
-directory and keep the same shell open.
+You need Git, Python 3.11 or newer and a POSIX shell. To build and test Swift
+you also need Swift 6 on PATH or Docker. The CLI uses only the Python standard
+library at runtime. Start in a clone of this repository.
 
-**On Linux, apple-kit forwards commands to a Mac over SSH by default.** Set
-`KIT_APPLE_REMOTE=0` to keep the following steps on this machine.
+**On Linux, `apple` sends commands to a Mac over SSH by default.** Set
+`KIT_APPLE_REMOTE=0` to keep these steps on this machine.
 
 ```sh
 export KIT_APPLE_REMOTE=0
@@ -44,130 +169,145 @@ python -m pip install .
 apple --version
 ```
 
-For a persistent installation, run `uv tool install .` or `pipx install .` from
-the checkout. Keep the checkout for the example files.
+`apple --version` prints `apple-kit 0.1.0`. For an installation that outlives
+the virtual environment, run `uv tool install .` or `pipx install .` from the
+clone instead. Keep the shell open, because the next steps use the activated
+environment.
 
-### Create a package and check it
-
-This step needs only Python. It checks the source and package structure
-without compiling Swift.
+Create a package and test it in an empty directory:
 
 ```sh
 work=$(mktemp -d)
 cd "$work"
-apple init core hello-wrist --platforms ios,watchos
-apple swift discover
-apple swift check apps/hello-wrist/Core --json
+apple init tick --platforms ios
+apple swift check apps/tick/Core
+apple swift all apps/tick/Core --json
 ```
 
-Discovery should list `apps/hello-wrist/Core`. The check prints a JSON report
-called a [receipt](docs/CONTRACT.md). Look for `"ok": true` and a passed
-`check` stage.
+`init` writes `apps/tick/Core`, `apps/tick/apple.toml` and a short
+`apps/tick/README.md`. Running it again stops if `Core/` or `README.md`
+already exists. `--force` rewrites the template files, including source and
+tests. `init` never overwrites an existing `apple.toml`.
 
-| File under `apps/hello-wrist/` | What to change |
+`check` runs the static checks in Python and compiles nothing. `all` runs the
+checks, builds the package and runs its test, with `swift` from PATH or,
+failing that, in Docker with the `swift:6.0` image. Docker must be running,
+and may pull the image on the first run. Look for `"ok": true` and a `passed`
+stage named `all`.
+
+To see a failure, change `Heartbeat(lastTick: 42)` to
+`Heartbeat(lastTick: 43)` on line 14 of
+`apps/tick/Core/Tests/TickCoreTests/TickCoreTests.swift` and run `all` again.
+The command exits 1, and the human-readable output (without `--json`) shows
+the failed `XCTAssertEqual` with its file and line.
+
+| File under `apps/tick/` | What to change |
 |---|---|
-| `Core/Sources/HelloWristCore/HelloWristCore.swift` | Replace the example heartbeat with your app logic. Describe external inputs as Swift protocols. |
-| `Core/Tests/HelloWristCoreTests/HelloWristCoreTests.swift` | Supply fake inputs and assert the result without a device. |
-| `apple.toml` | Connect an Xcode project when you add a UI. The team and bundle values are placeholders. |
+| `Core/Sources/TickCore/TickCore.swift` | Replace the example heartbeat with your logic. Describe external inputs as protocols. |
+| `Core/Tests/TickCoreTests/TickCoreTests.swift` | Supply fake inputs and assert the result. |
+| `apple.toml` | Point it at your app target when you add one. The team and bundle values are placeholders. |
 
-`init` creates a library, its tests and starter files. It leaves the SwiftUI
-app target, signing and CI to you. `--platforms` sets package deployment targets.
-Use a name starting with a letter. Repeating the command refuses to overwrite
-the Core directory or app README. `--force` rewrites template files, including
-source and tests, and keeps the existing `apple.toml`.
+The [Tick tutorial](examples/tick/README.md) continues from here in a fresh
+directory. It adds the SwiftUI app, builds it on a simulator and turns the tap
+into the scenario above. It needs no physical device, App Store Connect key or
+model account. [The Swift checks guide](docs/SWIFT-GATE.md) explains package
+selection, the checks and the toolchain choice.
 
-### Run the tests
+## When you need the Mac
 
-With Swift 6 on PATH, run the full check, build and unit tests. Without native
-Swift the command tries Docker, which may pull the `swift:6.0` image.
+To run Mac commands from Linux you need SSH access to a Mac with Xcode, and
+apple-kit installed there under Python 3.11 or newer. The Mac runs each
+command in its own clone of your project, the Mac checkout. apple-kit does
+not sync your source, so move your changes there yourself.
+[Remote setup](docs/REMOTE.md) covers the SSH settings and what is sent.
 
-```sh
-apple swift all apps/hello-wrist/Core --json
-```
-
-Read `context.stdout` for package paths and diagnostics. For a quick experiment,
-change the test's expected time from `42` to `43` and rerun. The test should
-fail with exit 1. Restore the expectation and rerun to get a passing receipt.
-[How package selection, checks and toolchains work](docs/SWIFT-GATE.md)
-
-### When you need the Mac
-
-Use [Tick](examples/tick/) to connect a generated package to a SwiftUI
-button, build with Xcode and test a tap. The example runs on a simulator without a physical
-device, App Store Connect key or model account. For your own app, start with
-[the project configuration](docs/APPLE-TOML.md).
-
-To run these next two commands from Linux, you’ll need a Mac with Xcode
-and [SSH configured](docs/REMOTE.md). Replace `lab-mac` with your SSH alias.
-Only these commands run remotely. The rest of your shell stays in local mode.
+Before you trust a build, ask the Mac what it has. Replace `lab-mac` with your
+SSH alias and `~/work/demo` with the Mac checkout:
 
 ```sh
-apple --mac-host lab-mac --mac-info
-apple --mac-host lab-mac toolchain doctor --json
+apple --mac-host lab-mac --mac-repo '~/work/demo' --mac-info
+apple --mac-host lab-mac --mac-repo '~/work/demo' toolchain doctor --json
 ```
 
-**The Mac builds its own checkout.** Sync your changes separately and compare
-the reported Git revision and dirty-file count before trusting a build.
+The first command prints the checkout's Git revision, its count of changed
+files and the Python version. Compare the revision with yours. The second
+checks Xcode, the simulator runtimes, AXe, free disk space and whether
+someone is logged in to the Mac's desktop, which simulator and UI work need.
+`--mac-host` and `--mac-info` send the command to the Mac even when
+`KIT_APPLE_REMOTE=0` is set.
 
-## Driving apple-kit from an agent
+On a shared Mac, apple-kit limits load. By default it runs one Xcode build at
+a time. Other builds wait, and report blocked if the wait runs out. Booting a
+simulator can shut down idle simulators that no apple-kit command holds.
+[Host limits](docs/HOST.md) lists the defaults and how to change them.
 
-A receipt gives your agent an exit code and the result of each stage. It
-can tell a failed build from an unavailable simulator and show you which
-checks ran. You can run the same commands by hand.
+Treat projects, scenarios and commands as trusted code. Nothing is sandboxed:
+`apple exec` runs any command as the Mac user. Receipts, logs and screenshots
+can hold private data. Read the [security model](SECURITY.md) before you share
+evidence or let an agent act on its own.
 
-Point your agent at [skills/apple-dev/SKILL.md](skills/apple-dev/SKILL.md).
-If it supports local skills, copy the whole `skills/apple-dev/` directory into
+## Driving apple-kit from a coding agent
+
+Point your agent at [skills/apple-dev/SKILL.md](skills/apple-dev/SKILL.md). If
+it supports local skills, copy the whole `skills/apple-dev/` directory into
 its skills folder so the linked references travel with it. Install the CLI
-separately. Give it a narrow task with an observable result, like this one.
+separately. Give the agent a narrow task with an observable result, such as:
 
-> In the generated hello-wrist package, add a test for a second tick at a later
-> time. Keep the clock fake. Run the local Swift gate for just this package.
-> Report the tested path, failing stage if any, and receipt path. Stop before
-> simulator, account or device changes.
+> In the generated tick package, add a test for a second tick at a later
+> time. Keep the clock fake. Run the Swift checks for this package only. Report
+> the package path, any failed stage and the receipt path. Stop before any
+> simulator, account or device change.
 
-Pass `--json` before any `--` separator. Capture stdout and stderr separately.
-Check the process exit code **and** the receipt. Earlier stages can have changed
-state even when a later stage fails.
+Ask the agent to put `--json` before any `--` separator, to read stdout and
+stderr separately, and to check the exit code as well as the receipt. A later
+failed stage does not undo the changes earlier stages made.
 
-| Exit | What to do |
+`apple agent run` is a different thing. It sends simulator observations (the
+goal, UI text and a screenshot) to the Codex or Claude command-line tool and
+acts on the replies. Use synthetic data with it, and pass `--success` so a UI
+check, not the model's claim, decides the result. For a repeatable test,
+prefer `apple scenario run`.
+
+## Commands
+
+`apple --help` lists eleven groups, and `apple <group> --help` shows a group's
+commands and options. `exec` takes a command line instead of commands. [Command examples](skills/apple-dev/references/commands.md) cover
+each group.
+
+| Group | What it does |
 |---|---|
-| `0` | Confirm the intended target and required stages passed. Help and version commands return text. |
-| `1` | Inspect the failed stage and logs before editing or retrying. |
-| `2` | Read the blocked stage. With no receipt, inspect stderr for usage or SSH errors. |
+| `init`, `swift` | Create a Swift package and check, build and test it. Linux or macOS. |
+| `host`, `exec`, `toolchain` | Inspect a Mac and run commands on it: load, GUI session, Xcode, runtimes. |
+| `sim`, `scenario`, `agent` | Build, run and drive apps in a simulator. Needs a Mac with Xcode. |
+| `signing` | Audit and set up certificates, profiles and capabilities. Automatic signing can change your developer account: see [signing modes](docs/APPLE-TOML.md#signing-modes). |
+| `device`, `mac` | Deploy to a paired device, or run and drive the iOS app natively on an Apple silicon Mac. Needs signing. |
 
-[Receipt format and parser example](docs/CONTRACT.md) · [Troubleshooting](skills/apple-dev/references/troubleshooting.md)
+## Status
 
-The optional `apple agent run` command is different from using a coding agent
-to call the CLI. It sends simulator observations to a model harness and acts
-on its replies. Use synthetic data and specify `--success` to require a UI
-check. Without it a model's completion claim can pass unverified. Prefer
-`apple scenario run` for a repeatable test with explicit assertions.
+- Version 0.1.0. MIT licence. No tagged release, no package on PyPI and no
+  hosted CI. Install from a clone as shown above.
+- Run for this page: The Linux output above came from Linux x86_64 with
+  Python 3.13 and Docker's `swift:6.0` image. The Tick tutorial, from
+  `prepare.sh` to the scenario and shutdown, passed on a Mac with macOS 27.3
+  and Xcode 27.3.
+- Not exercised on hardware: The `device`, `signing` and `mac` groups have
+  unit tests but were not run against a real device or developer account for
+  this release.
+- Not provided: Source sync, sandboxing and over-the-air deployment. The
+  `[remote]` table in `apple.toml` is validated and has no effect.
 
-## Choose the next tool
+## Documentation
 
-| Goal | Commands | Requirements and limits |
-|---|---|---|
-| Start a project or check Swift | `init`, `swift` | Linux or macOS. Static analysis runs in Python. |
-| Inspect the Mac | `host status`, `exec --status`, `toolchain doctor` | Apple tools need Xcode. GUI work needs a logged-in session. |
-| Build and drive an iOS simulator | `sim`, `scenario`, `agent` | Mac and simulator runtime. UI interactions use AXe. XcodeGen runs when the app directory contains `project.yml`. |
-| Audit or provision an app | `signing` | Local profile audit and account writes are separate operations. [Signing guide](docs/APPLE-TOML.md#signing-modes) |
-| Install on hardware | `device`, `mac` | Paired device or compatible Apple silicon Mac, app target and signing setup. Automatic signing can change your developer account. |
-
-Run `apple --help`, `apple sim --help` or `apple sim build-run --help` for
-successively narrower help. [Command examples](skills/apple-dev/references/commands.md)
-cover each group.
-
-## Before using a shared Mac
-
-`--mac-host` and `--mac-info` explicitly request SSH even with `KIT_APPLE_REMOTE=0`.
-Check [what the forwarder sends](docs/REMOTE.md) before using a private project.
-
-Treat projects, scenarios and commands as trusted code. Booting a simulator can
-shut down other idle simulators. Receipts, logs and screenshots can contain
-private information. Read the [security model](SECURITY.md) before enabling
-automatic actions or sharing evidence.
-
-## Contributing
-
-[Changes](CHANGELOG.md) · [Development and tests](CONTRIBUTING.md) · [DebugBridgeCore](swift/DebugBridgeCore/) ·
-[MIT licence](LICENSE)
+- [Tick tutorial](examples/tick/README.md): from a Swift test to a tested tap.
+- [Documentation index](docs/README.md): every guide and the glossary.
+- [Receipt contract](docs/CONTRACT.md): fields, exit codes and when to continue.
+- [Swift checks](docs/SWIFT-GATE.md): package selection, checks and toolchains.
+- [Remote setup](docs/REMOTE.md): SSH settings and what is sent to the Mac.
+- [Host limits](docs/HOST.md): how a shared Mac is protected from overload.
+- [apple.toml reference](docs/APPLE-TOML.md): app fields and signing modes.
+- [Security model](SECURITY.md): what changes state or leaves the machine.
+- [Agent skill](skills/apple-dev/SKILL.md): how a coding agent drives the CLI.
+- [Troubleshooting](skills/apple-dev/references/troubleshooting.md): what to do
+  after a failed or blocked run.
+- [Contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md),
+  [DebugBridgeCore](swift/DebugBridgeCore/), [licence](LICENSE).

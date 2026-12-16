@@ -1,0 +1,4 @@
+*.swift.tmpl linguist-language=Swift
+*.toml.tmpl linguist-language=TOML
+*.md.tmpl linguist-language=Markdown
+gitignore.tmpl linguist-detectable=false
